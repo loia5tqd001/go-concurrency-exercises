@@ -12,35 +12,34 @@ import { defaultParams, resolveModel } from "./engine/sim.ts";
 
 export interface DoorIntent {
   exercise: string;
-  scene: string;
+  scene?: string;
+  tier?: "today" | "goal";
   // Zero-based. A remounted player starts at 0, which the door calls step 1.
   step: number;
 }
 
-type Listener = (intent: DoorIntent) => void;
+type Listener = (intent: DoorIntent) => boolean;
 
 const listeners = new Set<Listener>();
 let pending: DoorIntent | null = null;
 
 export function openDoor(intent: DoorIntent): void {
-  if (listeners.size === 0) {
-    pending = intent;
-    return;
+  for (const listener of listeners) {
+    if (listener(intent)) {
+      pending = null;
+      return;
+    }
   }
-  for (const listener of listeners) listener(intent);
+  pending = intent;
 }
 
 // onDoorIntent subscribes one door. The listener runs only for its exercise,
 // because the page can have a door per pinned fence and an intent names one.
 export function onDoorIntent(exercise: string, listener: Listener): () => void {
-  const scoped: Listener = (intent) => {
-    if (intent.exercise === exercise) listener(intent);
-  };
+  const scoped: Listener = (intent) => intent.exercise === exercise && listener(intent);
   listeners.add(scoped);
-  if (pending !== null) {
-    const intent = pending;
+  if (pending !== null && scoped(pending)) {
     pending = null;
-    scoped(intent);
   }
   return () => {
     listeners.delete(scoped);

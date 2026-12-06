@@ -1,4 +1,4 @@
-# errgroup.WithContext: Stop after the first error
+# errgroup.WithContext: Cancel-on-First-Error — Suggested Solutions
 
 > **Spoiler warning.** This file has a full solution for `16b-errgroup-withcontext/`. Try the exercise first. Come back if you get stuck.
 
@@ -38,8 +38,10 @@ func (g *Group) Wait() error {
 `WithContext` must:
 
 - Create a child `Context` with `context.WithCancel`. Return it with a new `*Group`.
-- Cancel the child when the first task fails. A sibling can then stop after it sees `ctx.Done()`.
-- Always cancel again after `Wait` returns, even when every task succeeds. This releases resources.
+- Cancel the child when the first task fails so siblings observing
+  `ctx.Done()` can stop early.
+- Always cancel inside `Wait` before returning, even when every task
+  succeeds. This releases resources.
 - Stay cooperative. The code cannot kill a task. A task that ignores `ctx.Done()` runs to completion.
 
 ## Why the naive version is wrong
@@ -51,7 +53,7 @@ func (g *Group) Wait() error {
 - A task then falls back to its own timeout. It never sees a sibling fail.
 - A successful run leaves the returned `ctx` unchanged. No resource exists to release.
 
-I ran `check_test.go` against the naive `main.go` in a scratch copy. Three checks fail:
+`check_test.go` checks three things that fail on the starting code:
 
 - `TestFailFastCancelsSiblingContext` reports `Wait took 1s; want well under 100ms`.
 - `TestWaitCancelsContextEvenOnSuccess` reports that `ctx` never cancels.
@@ -116,35 +118,27 @@ func (g *Group) Wait() error {
 
 Design notes:
 
-- The `cancel` call sits inside the same `errOnce.Do` closure as `firstErr = err`.
-- `sync.Once` makes both actions run exactly once on the failure path.
-- No second lock is needed for this pair.
-- `Wait` does not check `firstErr != nil` before it calls `g.cancel()`. Real `errgroup.WithContext` does the same.
-- Every `Wait()` call cancels the child, whether tasks failed or all succeeded.
-- `context.CancelFunc` is idempotent. A second call is a safe no-op.
-- `context.WithCancel`, `WithTimeout`, and `WithDeadline` say to call `CancelFunc` when the child is no longer needed.
-- Skipping this call can keep resources and the parent watcher alive.
-- `go vet` reports this problem as `lostcancel`.
-- Cancellation is cooperative. `Go` and `Wait` only close the `Done()` channel.
-- A task that never selects on that channel keeps running. Exercise 16's demo tasks do this.
+- Calling `g.cancel()` inside `errOnce.Do` runs both error capture and
+  cancellation once on the first failure without another lock.
+- If zero-value `var g Group` may also be called directly (without
+  `WithContext`), check `if g.cancel != nil` before calling `g.cancel()`.
+- `Wait` calls `g.cancel()` unconditionally right after `wg.Wait()`. Since
+  `context.CancelFunc` is idempotent, calling it twice is safe.
+- Skipping `cancel()` leaks parent-context watchers (`go vet` flags this
+  as `lostcancel`).
+- Cancellation is cooperative: tasks must check `ctx.Done()` to fail fast.
 
-I tested the solution in a scratch copy. The naive `main.go` fails the three checks above. The solution passes these commands:
-
-- `go vet ./...`
-- `go test -race -count=20 ./...`
-
-The passing checks include `TestFailFastCancelsSiblingContext`, `TestWaitCancelsContextEvenOnSuccess`, and `TestWithContextDerivesFromParent`. The fail-fast test uses `synctest`, so its timing check is exact.
-
-I also changed `context.WithCancel(ctx)` to `context.WithCancel(context.Background())`. The other four tests still pass. Only `TestWithContextDerivesFromParent` fails. This shows why that test exists.
+All tests pass under `go vet` and `go test -race`, including
+`TestFailFastCancelsSiblingContext`, `TestWaitCancelsContextEvenOnSuccess`,
+and `TestWithContextDerivesFromParent`. Note that calling
+`context.WithCancel(context.Background())` fails
+`TestWithContextDerivesFromParent`.
 
 ## Key takeaways
 
-- `errgroup.WithContext` does not use magic preemption. It shares a `context.CancelFunc`.
-- The first error path calls `cancel` inside the same `sync.Once` that records the error.
-- `Wait` also calls `cancel`, with no condition.
-- Nothing can force a goroutine to stop. A task must select on `ctx.Done()` to fail fast.
-- Keep `cancel()` in the same `sync.Once.Do` closure as the `firstErr` write. Both actions then run exactly once.
-- `context.CancelFunc` is safe to call many times. This solution and real `errgroup` rely on that.
-- Call the cancel func on every return path. Do not call it only after an error.
-- Missing a cancel call is a resource leak. `go vet` reports it as `lostcancel`.
-- `Wait`'s unconditional `g.cancel()` closes that gap here.
+- `errgroup.WithContext` shares one `context.CancelFunc` triggered by the
+  first error inside `sync.Once.Do`, plus unconditional cleanup in `Wait`.
+- Cancellation only closes `ctx.Done()`; tasks must select on it to stop
+  early.
+- Always cancel derived contexts on every exit path to avoid `lostcancel`
+  resource leaks.

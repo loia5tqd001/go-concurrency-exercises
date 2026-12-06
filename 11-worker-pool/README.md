@@ -1,41 +1,38 @@
 # Worker Pool: Batch Job Processor with Partial Failures
 
-The batch processor receives a slice of `Job` values. `RunJob` runs
-one job. It sleeps, then returns `ErrJobFailed` or `nil`. The
-`ShouldFail` field controls which error it returns.
+`ProcessJobs` takes a slice of `Job` values and runs each with `RunJob`
+in [mockjobs.go](./mockjobs.go). `RunJob` sleeps, then returns
+`ErrJobFailed` or `nil`. `ShouldFail` controls whether it fails.
 
-Today, `ProcessJobs` runs every job one at a time on the calling
-goroutine. Each job is independent, but the total time still grows
-with the number of jobs:
+Today, `ProcessJobs` in [main.go](./main.go) runs jobs one at a time, so
+total time grows with job count:
 
 ```
 today (sequential):
-
-  job0 ──▶ RunJob ──▶ job1 ──▶ RunJob ──▶ job2 ──▶ RunJob ──▶ ...
-                        (one goroutine, one job at a time)
+  job0 ──▶ RunJob ──▶ job1 ──▶ RunJob ──▶ job2 ──▶ ...
+                      (1 goroutine, 1 job at a time)
 
 goal (fixed-size worker pool):
-
   job0 ┐
   job1 ├──▶ jobs chan ──▶ worker 1 ─┐
-  job2 │                  worker 2 ─┼──▶ results chan ──▶ []Result
-  ...  ┘                  worker N ─┘
-                    (N is small and FIXED, however many jobs there are)
+  ...  ┘                  worker N ─┴──▶ results chan ──▶ []Result
+                     (N is small and FIXED)
 ```
 
-Starting one goroutine per job can work. But this may create too many
-goroutines and too many parallel calls. A worker pool avoids that.
-A small, fixed set of workers takes jobs from one shared queue. Each
-worker runs one job at a time.
+## Your task
 
-Change `ProcessJobs` to start a fixed set of worker goroutines. Each
-worker reads a `Job` from a jobs channel, calls `RunJob`, and writes
-one `Result`. Start another goroutine to close the results channel
-after all workers finish. The caller can then collect every result.
+Update `ProcessJobs` in [main.go](./main.go) to pass all tests in
+[check_test.go](./check_test.go):
 
-Every job must run exactly once. Do not skip a job, run it twice, or
-create a data race. Results may arrive in any order. The function
-signature must stay the same:
+- Start a small fixed worker pool (for example `4` workers;
+  `TestProcessJobsIsBounded` fails above `20`).
+- Feed every `Job` through a channel so workers call `RunJob` concurrently.
+- Send each `Result` to a results channel and close it in a separate
+  goroutine once all workers finish.
+- Run every job once without drops, duplicates, or races. Order does not
+  matter.
+
+Keep this signature:
 
 ```go
 func ProcessJobs(jobs []Job) []Result
@@ -43,9 +40,7 @@ func ProcessJobs(jobs []Job) []Result
 
 ## Test your solution
 
-To complete this exercise, you must pass the tests:
-
 ```
 go test
-go test --race
+go test -race
 ```

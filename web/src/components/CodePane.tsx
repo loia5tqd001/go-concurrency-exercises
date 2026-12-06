@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { ConsoleModel } from "../console.ts";
+import { ConsoleModel, type ConsoleAction } from "../console.ts";
 import { modKey, packageDir, site, type Exercise, type ExerciseSummary } from "../data.ts";
+import { leadingHeader } from "../goFolding.ts";
 import { monaco, monoFont } from "../monaco.ts";
+import { neighbours, type ExerciseScope } from "../recommended.ts";
 import { goClient, runBinary, useToolchain, type RunHandle } from "../runner/client.ts";
-import type { BuildMode, BuildRequest, SourceFile } from "../runner/toolchain.ts";
+import { testArgv, type BuildMode, type BuildRequest, type SourceFile } from "../runner/toolchain.ts";
 import { clearCode, hash, loadCode, saveCode, type Status } from "../storage.ts";
 import { navigate, routePath } from "../router.ts";
 import { openDoor, specTestNames, todaySceneId } from "../viz/doorIntent.ts";
@@ -20,6 +22,8 @@ export type OpenFile = (name: string, line?: number, col?: number) => void;
 interface Props {
   summary: ExerciseSummary;
   exercise: Exercise;
+  scope: ExerciseScope;
+  onScopeChange: (scope: ExerciseScope) => void;
   status: Status | null;
   spec: VizSpec | null;
   onStatus: (status: Status | null) => void;
@@ -30,7 +34,7 @@ interface Props {
 // One compiler diagnostic: "./main.go:12:5: undefined: x".
 const diagnosticRe = /^(?:\.\/)?([\w.-]+\.go):(\d+):(\d+): (.*)$/;
 
-export function CodePane({ summary, exercise, status, spec, onStatus, openFile }: Props) {
+export function CodePane({ summary, exercise, scope, onScopeChange, status, spec, onStatus, openFile }: Props) {
   const id = summary.id;
   const dir = packageDir(id);
   const files = exercise.files;
@@ -48,8 +52,12 @@ export function CodePane({ summary, exercise, status, spec, onStatus, openFile }
   const consoleModel = useMemo(() => new ConsoleModel(), []);
   const statusRef = useRef(status);
   const onStatusRef = useRef(onStatus);
+  const scopeRef = useRef(scope);
+  const onScopeChangeRef = useRef(onScopeChange);
   statusRef.current = status;
   onStatusRef.current = onStatus;
+  scopeRef.current = scope;
+  onScopeChangeRef.current = onScopeChange;
 
   // The console shows a door link only when the spec names the failing test
   // and draws a Today scene (decision 5). ExerciseView resolves the lazy spec
@@ -195,8 +203,7 @@ export function CodePane({ summary, exercise, status, spec, onStatus, openFile }
         if (!only) onStatus("failed");
         return;
       }
-      const argv = [`${id}.test`, "-test.paniconexit0", "-test.timeout=10m0s", "-test.v=true"];
-      if (only) argv.push(`-test.run=^${only}$`);
+      const argv = testArgv(id, only);
       const started = performance.now();
       const handle = runBinary(res.binary, { argv, dir, files: req.files }, (text, fd) => consoleModel.write(text, fd));
       runRef.current = handle;
@@ -207,10 +214,32 @@ export function CodePane({ summary, exercise, status, spec, onStatus, openFile }
         consoleModel.note("stopped", "fail");
         setTests((prev) => Object.fromEntries(Object.entries(prev).filter(([, s]) => s !== "running")));
       } else if (code === 0) {
-        consoleModel.note(`ok  \t${summary.importPath}\t${secs}s`, "pass");
         if (!only) {
           onStatus("passed");
+          const nav = neighbours(site.exercises, id, scopeRef.current);
+          const actions: ConsoleAction[] = [
+            { label: "Compare solution ▸", run: () => navigate(routePath({ id, tab: "solution" })) },
+          ];
+          if (nav.next) {
+            const nextId = nav.next.id;
+            const shortTitle = nav.next.title.split(":")[0] ?? nav.next.title;
+            actions.push({
+              label: `Next: ${nav.next.number}. ${shortTitle} →`,
+              run: () => navigate(routePath({ id: nextId, tab: "problem" })),
+            });
+          } else if (scopeRef.current === "recommended") {
+            actions.push({
+              label: "Browse all exercises →",
+              run: () => {
+                onScopeChangeRef.current("all");
+                navigate("/");
+              },
+            });
+          }
+          consoleModel.note(`ok  \t${summary.importPath}\t${secs}s`, "pass", actions);
           consoleModel.note(`The browser has no race detector. Before you call it solved, also run: go test -race ./${id}`, "dim");
+        } else {
+          consoleModel.note(`ok  \t${summary.importPath}\t${secs}s`, "pass");
         }
       } else {
         consoleModel.note(`FAIL\t${summary.importPath}\t${secs}s`, "fail");
@@ -350,6 +379,16 @@ export function CodePane({ summary, exercise, status, spec, onStatus, openFile }
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => actions.current.format());
 
     const main = models.get("main.go")!;
+    const header = !saved ? leadingHeader(main.getValue()) : null;
+    if (header !== null) {
+      const contrib = editor.getContribution("editor.contrib.folding") as {
+        getFoldingModel?: () => Promise<unknown>;
+      } | null;
+      void Promise.resolve(contrib?.getFoldingModel?.()).then(() => {
+        if (editorRef.current !== editor || editor.getModel() !== main) return;
+        editor.trigger("init", "editor.fold", { selectionLines: [header.start - 1] });
+      });
+    }
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     const sub = main.onDidChangeContent(() => {
       if (statusRef.current !== null) {

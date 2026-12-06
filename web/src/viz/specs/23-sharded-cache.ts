@@ -159,7 +159,7 @@ const EMPTY_SHARD = `
 export default defineViz({
   schema: 3,
   exercise: "23-sharded-cache",
-  diagrams: { today: "fnv1a:83b72611", goal: "fnv1a:83b72611" },
+  diagrams: { today: "fnv1a:662e5102", goal: "fnv1a:662e5102" },
   constants: K,
   scenes: [
     {
@@ -235,14 +235,14 @@ export default defineViz({
         nodes: {
           test: goroutine({ label: "test", pos: [0, 1], main: true, program: goalPrograms.test }),
           slow: goroutine({ label: "slow", pos: [1, 1], spawned: true, program: goalPrograms.slow }),
-          shardA: mutex({ label: "shard[a]", pos: [1, 0] }),
-          shardB: mutex({ label: "shard[b]", pos: [1, 2] }),
+          shardA: mutex({ label: "shard[1]", pos: [1, 0] }),
+          shardB: mutex({ label: "shard[2]", pos: [1, 2] }),
           entered: channel({ label: "entered", pos: [2, 0], cap: 0 }),
           finished: channel({ label: "done", pos: [2, 2], cap: 0 }),
           elapsed: fact({ label: "elapsed", pos: [2, 1], value: 0, limit: K.budget.value, unit: "ms" }),
         },
         routes: { "test>finished": "below" },
-        insight: `Do still locks, reads, runs work, writes, and unlocks. The selected shard s is the receiver. Each lane has its own mutex and map.`,
+        insight: `Do still locks, reads, runs work, writes, and unlocks. The selected shard s holds its own mutex and map. Each lane works alone.`,
         stops: [
           {
             when: { op: "lock", g: "slow", node: "shardA" },
@@ -317,9 +317,9 @@ export default defineViz({
     },
     {
       id: "empty",
-      chip: "Branch",
+      chip: "Empty",
       tier: "inside",
-      summary: "This branch is not a full test run. shardFor checks len(key) before key[0]. An empty key uses shard 0.",
+      summary: "shardFor checks len(key) before reading key[0]. An empty key uses shard[0] without panicking.",
       model: {
         nodes: {
           test: goroutine({
@@ -338,7 +338,7 @@ export default defineViz({
           shardZero: mutex({ label: "shard[0]", pos: [1, 1] }),
           result: fact({ label: "result", pos: [2, 1], value: 0 }),
         },
-        insight: "This scene shows the empty-key check inside TestCacheCorrectness. It does not replay the whole test. The formula needs key[0]. The branch returns shard[0] before that access.",
+        insight: "TestCacheCorrectness calls Do with an empty string. The formula needs key[0], so len(key) == 0 returns shard[0] first.",
         stops: [
           {
             when: { op: "lock", g: "test", node: "shardZero" },

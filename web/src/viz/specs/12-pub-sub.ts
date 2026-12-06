@@ -10,7 +10,7 @@
 // goroutine, watched by a 200 ms safety net. That test fails on the scaffold.
 // TestUnsubscribeStopsDelivery also fails there (Unsubscribe does nothing),
 // but it is another run and shows no blocking, so no scene draws it.
-// TestPubSubBasicDelivery passes on the scaffold.
+// TestPubSubBasicDelivery also fails on the scaffold (unbuffered channels block Publish).
 //
 // The subscriber set (b.subscribers) is not drawn. Both channels are always in
 // it, in the order chFast, chStalled.
@@ -86,11 +86,11 @@ function publisher(body: (ch: string, i: number) => Gen): () => Gen {
 
 const net = timer({ label: "time.After", pos: [3, 2], after: K.net.value });
 
-const shared = () => ({
+const shared = (residentReader = false) => ({
   mu: mutex({ label: "b.mu", pos: [0, 0] }),
   chFast: channel({ label: "chFast", pos: [1, 0], cap: 0 }),
   chStalled: channel({ label: "stalled", pos: [1, 2], cap: 0 }),
-  reader: goroutine({ label: "reader", pos: [2, 0], spawned: true, program: drain }),
+  reader: goroutine({ label: "reader", pos: [2, 0], spawned: true, resident: residentReader, program: drain }),
   done: channel({ label: "done", pos: [2, 1], cap: 0 }),
   net,
 });
@@ -101,7 +101,7 @@ export default defineViz({
   schema: 3,
   exercise: "12-pub-sub",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:adc6a7d8", goal: "fnv1a:adc6a7d8" },
+  diagrams: { today: "fnv1a:fef32616", goal: "fnv1a:fef32616" },
   constants: K,
   scenes: [
     {
@@ -178,17 +178,17 @@ export default defineViz({
               yield* watch();
             },
           }),
-          ...shared(),
+          ...shared(true),
           chFast: channel({ label: "chFast", pos: [1, 0], cap: CAP }),
           chStalled: channel({ label: "stalled", pos: [1, 2], cap: CAP }),
         },
-        insight: `The stalled channel takes ${CAP} events into its buffer. It drops the other ${N - CAP} because the buffer is full and nobody reads it. Publish never waits. Each call unlocks b.mu and returns, so all ${N} calls finish at once. The fast reader stays parked afterwards. That is the test's own loop, not a leak in the bus.`,
+        insight: `The stalled channel takes ${CAP} events into its buffer. It drops the other ${N - CAP} because the buffer is full and nobody reads it. Publish never waits. Each call unlocks b.mu and returns, so all ${N} calls finish at once.`,
         stops: [
           { when: { op: "close", node: "done" }, say: `All ${N} Publish calls returned. The stalled channel holds ${CAP} events. The other ${N - CAP} were dropped.` },
         ],
         tests,
         clock,
-        expect: { outcome: "leak", tests: { publish: "pass" } },
+        expect: { outcome: "parked", tests: { publish: "pass" } },
       },
     },
   ],

@@ -22,20 +22,17 @@ func Tee(done <-chan struct{}, in <-chan int) (<-chan int, <-chan int) {
 
 `out1` and `out2` are the same channel as `in`. Each value goes to only
 one receiving goroutine. `TestTeeDuplicatesToBothConsumers` in
-`check_test.go` proves this.
-It drains `out1` quickly and reads `out2` with a 2ms delay. Both must get
-the full `[0..9]` sequence.
-
-Verified against the naive version in a scratch copy:
+`check_test.go` drains `out1` fast and reads `out2` with a 2ms delay.
+Both must get `[0..9]`.
 
 ```
 --- FAIL: TestTeeDuplicatesToBothConsumers (0.00s)
-    check_test.go:77: fast consumer got [1 3 5 7 9], want [0 1 2 3 4 5 6 7 8 9] (every value must reach every consumer)
-    check_test.go:80: slow consumer got [0 2 4 6 8], want [0 1 2 3 4 5 6 7 8 9] (every value must reach every consumer)
+    check_test.go:62: fast consumer got [1 3 5 7 9], want [0 1 2 3 4 5 6 7 8 9] (every value must reach every consumer)
+    check_test.go:65: slow consumer got [0 2 4 6 8], want [0 1 2 3 4 5 6 7 8 9] (every value must reach every consumer)
 --- FAIL: TestTeeStopsOnDone (0.03s)
-    check_test.go:138: expected out1 to be closed once done fires, got value 4 instead
+    check_test.go:108: expected out1 to be closed once done fires, got value 4 instead
 --- FAIL: TestTeeStopsOnDoneRace (0.03s)
-    check_test.go:147: expected out1 to be closed once done fires, got value 4 instead
+    check_test.go:113: expected out1 to be closed once done fires, got value 4 instead
 ```
 
 The fast consumer gets odd values. The slow one gets even values. Both
@@ -45,7 +42,7 @@ are missing half. `reflect.DeepEqual` against `[0..9]` fails.
 `done` does nothing. The next read returns a sensor value, not a closed
 channel.
 
-## Approach 1: per-value goroutine, inner select with nil-out-on-send
+## Approach 1: single tee goroutine, inner `select` with nil-out-on-send
 
 There is only one common shape for `Tee`. Hold each value until both
 outputs receive it. Use an inner loop so one slow reader cannot block
@@ -149,16 +146,13 @@ Why this shape:
 - Only one goroutine reads `in`. Two readers could split values again.
 - Set the local `out1Ch` and `out2Ch` to nil, not the real `out1` and
   `out2`. The `select` then stops choosing that output.
-- Check `done` with `<-done` or `case <-done` while reading and sending.
-  If `done` closes while a slow consumer is unread, the send must still
-  stop. The other send can use `out2Ch <- v`.
+- Check `done` in every `select` while reading and sending. A stalled
+  consumer then cannot block shutdown when `done` closes.
 - Defer `close(out1)` and `close(out2)`. Every return path closes both
   channels once. Consumers can end their `range` loops.
 
-**Verified:** in a scratch copy, the starting `main.go` failed
-`TestTeeDuplicatesToBothConsumers`, `TestTeeStopsOnDone`, and
-`TestTeeStopsOnDoneRace`. This solution passed
-`go test -race -count=5 ./...` in all 5 runs.
+Both `TestTeeDuplicatesToBothConsumers` and `TestTeeStopsOnDone` (and
+its `-race` repeat test) pass under `go test -race`.
 
 ## Key takeaways
 

@@ -79,14 +79,13 @@ func Bridge(chanStream <-chan (<-chan string), done <-chan struct{}) <-chan stri
 This version reads every shard and drains each one. It passes
 `TestBridgeFlattensAllShards` and `TestBridgeStopsOnDone`.
 
-It fails `TestBridgeDoesNotStarveOnSlowShard`. See `starvation_test.go`
-and `README.md`. The outer `range` asks for the next shard only after the
-inner `range` drains the current one. That test runs on the real clock,
-not under `testing/synctest`.
+It fails `TestBridgeDoesNotStarveOnSlowShard` in `starvation_test.go`.
+The outer `range` asks for the next shard only after the inner `range`
+drains the current one.
 
 Suppose shard 0 never sends or closes. Shard 1 is ready. The code stays
-inside shard 0 and never reads shard 1. One slow shard blocks all shards
-behind it. The first three tests do not catch this.
+inside shard 0 and never reads shard 1. One slow shard blocks every
+shard behind it. The first two tests do not catch this.
 
 Do not tie reading the next shard to finishing the last one. Read
 `chanStream` and every open shard at the same time. Both designs below
@@ -102,13 +101,10 @@ Close the output after `chanStream` closes and `wg.Wait()` finishes. This
 means every shard is empty. Check `done` in the dispatcher and every
 forwarder. Closing it stops all blocked code.
 
-```go {25,30,56}
+```go {22,27,53}
 package main
 
-import (
-	"fmt"
-	"sync"
-)
+import "sync"
 
 // Bridge flattens a channel-of-channels into a single output channel
 // of values. It keeps reading chanStream for as long as it's open,
@@ -182,13 +178,10 @@ This version avoids one goroutine per shard. `reflect.Select` waits on a
 case list built at runtime. One goroutine watches `done`, `chanStream`,
 and every open shard. The case list grows and shrinks.
 
-```go {46,59}
+```go {43,56}
 package main
 
-import (
-	"fmt"
-	"reflect"
-)
+import "reflect"
 
 // caseKind tags what each reflect.SelectCase in Bridge's dynamic case
 // list represents, since indices shift around as cases are added and
@@ -288,9 +281,9 @@ also loses compile-time type checks.
 `<-chan string`. Approach 1 would catch that type error at compile time.
 
 `reflect.Select` chooses evenly among ready cases. It does not prioritize
-`done`. In practice it notices within one or two loops, inside
-`TestBridgeStopsOnDone`'s 200ms limit. Approach 1 has a stronger guarantee
-because each goroutine checks `done`.
+`done`. It usually sees `done` within a few iterations, inside
+`TestBridgeStopsOnDone`'s 200ms limit. Approach 1 guarantees exit
+because every goroutine checks `done`.
 
 Use this for a very large unknown set of channels, where one goroutine
 each is too costly. For this exercise, Approach 1 is simpler, faster, and

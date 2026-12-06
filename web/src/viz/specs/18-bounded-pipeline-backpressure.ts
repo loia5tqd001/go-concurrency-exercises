@@ -67,7 +67,9 @@ function goal(P: Params): Model {
     insight:
       cap >= N
         ? `The buffer can hold all ${N} items. The producer never waits. The gap reaches ${N - 1}, just like today. Only a small buffer pushes back.`
-        : `The channel is full. The next send waits while the caller consumes. The producer gets at most ${cap + 1} items ahead. The gap stays at ${cap + 1}.`,
+        : cap === 0
+          ? "The channel is unbuffered. Each send waits for a receive. The producer gets at most 1 item ahead. The gap stays at 1."
+          : `The channel is full. The next send waits while the caller consumes. The producer gets at most ${cap + 1} items ahead. The gap stays at ${cap + 1}.`,
     stops:
       cap > 0 && cap < N
         ? [{ when: { op: "block", g: "producer" }, say: "Both slots of ch are full. The producer waits to send while the caller consumes." }]
@@ -82,7 +84,7 @@ export default defineViz({
   schema: 3,
   exercise: "18-bounded-pipeline-backpressure",
   // The README draws Today and Goal in two fences, so each tier pins its own.
-  diagrams: { today: "fnv1a:a6cf25d7", goal: "fnv1a:9ad63bf8" },
+  diagrams: { today: "fnv1a:8e9a74b7", goal: "fnv1a:0da6db48" },
   constants: K,
   scenes: [
     {

@@ -52,22 +52,19 @@ Each layer runs for `LayerLatency`, 300ms. The full chain takes about
 
 ```
 --- FAIL: TestHandleRequestRespectsTimeout (0.00s)
-    check_test.go:60: HandleRequest returned no error; want an error from the 200ms timeout expiring (took 900ms)
+    check_test.go:50: HandleRequest returned no error; want an error from the 200ms timeout expiring (took 900ms)
 --- FAIL: TestHandleRequestCancelledMidway (0.00s)
-    check_test.go:112: HandleRequest returned no error after cancellation; want an error
-    check_test.go:117: HandleRequest took 900ms to return after cancellation, want well under 500ms - looks like it kept running later layers instead of giving up promptly once ctx was cancelled
+    check_test.go:96: HandleRequest error = <nil>, want context.Canceled
+    check_test.go:101: HandleRequest took 900ms to return after cancellation, want well under 500ms - looks like it kept running later layers instead of giving up promptly once ctx was cancelled
 ```
 
 `TestHandleRequestSucceedsWithAmpleTimeout` still passes. Its 2s timeout
 is longer than the 900ms of work. The bug appears only under a tight
 deadline or cancellation.
 
-There is only one defect: wrong context. The existing `if err != nil`
-checks already work. They follow
-`if err != nil { return "", err }`. With `context.Background()`, a layer
-never sees a canceled context. The checks never fire. Passing `ctx`
-instead is enough. The extra checks in Approach 1 are optional
-safeguards.
+There is only one defect: the wrong context. The existing `if err != nil`
+checks already handle errors cleanly, so passing `ctx` fixes the bug.
+The extra `ctx.Err()` checks in Approach 1 are optional safeguards.
 
 ## Approach 1: Propagate `ctx`, check for done/failure between each layer
 
@@ -119,9 +116,8 @@ How the fix works:
 - `TestHandleRequestRespectsTimeout` checks
   `errors.Is(err, context.DeadlineExceeded)`.
 
-The chain is sequential. Join a layer result only after the previous
-layer finishes. Pass one `ctx` through all calls. Stop when work ends or
-fails.
+The chain is sequential. Wait for each layer before calling the next,
+passing `ctx` down the chain. Stop when a layer fails.
 
 Do not run all three layers at once. That changes the exercise. A
 fan-out with `errgroup` would also break

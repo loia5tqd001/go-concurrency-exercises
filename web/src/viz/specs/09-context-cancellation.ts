@@ -116,7 +116,7 @@ export default defineViz({
   schema: 3,
   exercise: "09-context-cancellation",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:ecd68536", goal: "fnv1a:ecd68536" },
+  diagrams: { today: "fnv1a:280fe8af", goal: "fnv1a:280fe8af" },
   constants: K,
   scenes: [
     {

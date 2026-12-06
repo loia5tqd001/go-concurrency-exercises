@@ -3,10 +3,10 @@
 // backlog. The fixed scheduler chooses again whenever the worker is free,
 // using priority first and submission order to break ties.
 //
-// The engine has no sync.Cond primitive. The Wake scene therefore uses the
-// README's explicitly allowed small signaling channel. The queue scenes model
-// the observed queue length and selected job rather than drawing the heap's
-// private backing array.
+// The Wake scene models the empty-queue wait with a small wake channel
+// because the simulation engine has no sync.Cond primitive. The queue
+// scenes model the observed queue length and selected job rather than
+// drawing the heap's private backing array.
 
 import {
   channel,
@@ -304,9 +304,9 @@ function wakeModel(): Model {
       completed: completed(1, [3, 1]),
     },
     insight:
-      "The queue is empty. The worker releases the mutex and waits on signal. Submit locks, adds the job, unlocks, and signals. The worker wakes, rechecks the queue, and starts the job.",
+      "The queue is empty. The worker releases the mutex and waits on wake. Submit locks, adds the job, unlocks, and sends on wake. The worker wakes, rechecks the queue, and starts the job.",
     stops: [
-      { when: { op: "block", g: "worker" }, say: "The queue is empty. The worker waits on signal. Submit can now take the mutex." },
+      { when: { op: "block", g: "worker" }, say: "The queue is empty. The worker waits on wake. Submit can now take the mutex." },
       { when: { op: "notify", g: "test" }, say: "Submit added the job and released the mutex. The signal wakes the waiting worker." },
       { when: { op: "work", g: "worker" }, say: "The worker checks again. It finds the job and starts it." },
     ],
@@ -317,7 +317,7 @@ function wakeModel(): Model {
 export default defineViz({
   schema: 3,
   exercise: "24-priority-worker-pool",
-  diagrams: { today: "fnv1a:a5c6ee56", goal: "fnv1a:a5c6ee56" },
+  diagrams: { today: "fnv1a:3931d0eb", goal: "fnv1a:3931d0eb" },
   constants: K,
   scenes: [
     {
@@ -337,7 +337,7 @@ export default defineViz({
         insight:
           "A channel keeps send order. Job 7 has priority 10. That number cannot move it ahead of jobs 2-6. The worker finishes 1 through 7 in order.",
         stops: [
-          { when: { op: "send", g: "test", node: "jobs", nth: 6 }, say: "Job 7 (priority 10) enters the queue. It is fixed behind jobs 2-6." },
+          { when: { op: "send", g: "test", node: "jobs", nth: 7 }, say: "Job 7 (priority 10) enters the queue. It is fixed behind jobs 2-6." },
           { when: { op: "fail", g: "test" }, say: "Job 7 finishes last, behind every low-priority job. The urgent-job test fails." },
         ],
         tests: { urgent: tests.urgent },
@@ -380,7 +380,7 @@ export default defineViz({
           "Job 7 does not interrupt the running job. At the next pick, it wins on priority. Jobs 2-6 keep their arrival order.",
         stops: [
           { when: { op: "set", g: "worker", node: "priority", nth: 2 }, say: "Job 1 has finished. Job 7 has the highest priority, so it is picked next." },
-          { when: { op: "send", g: "worker", node: "done", nth: 2 }, say: "The order is 1, 7, 2, 3, 4, 5, 6. Job 7 is second, so the test passes." },
+          { when: { op: "send", g: "worker", node: "done", nth: 2 }, say: "Job 7 ran second, ahead of jobs 2-6. The test passes." },
         ],
         tests: { urgent: tests.urgent },
         clock: { unit: "ms" },
@@ -431,7 +431,7 @@ export default defineViz({
       chip: "Wake",
       tier: "inside",
       summary:
-        "The queue is empty. The worker waits on signal with the mutex released. Submit adds work and wakes it. The job runs.",
+        "The queue is empty. The worker waits on wake with the mutex released. Submit adds work and wakes it. The job runs.",
       model: wakeModel(),
     },
   ],

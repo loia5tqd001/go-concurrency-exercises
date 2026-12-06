@@ -30,15 +30,13 @@ first Ctrl-C stops the process. `proc.Stop()` never runs.
 ```
 $ go test -v ./04-graceful-sigint/...
 === RUN   TestFirstSigintTriesGracefulStopWithoutExiting
-    check_test.go:134: timed out after 5s waiting for output containing "Stopping process"; got:
+    check_test.go:116: timed out after 5s waiting for output containing "Stopping process"; got:
         Process running...
 --- FAIL: TestFirstSigintTriesGracefulStopWithoutExiting (5.12s)
 === RUN   TestSecondSigintForcesPromptExit
-    check_test.go:161: timed out after 5s waiting for output containing "Stopping process"; got:
+    check_test.go:138: timed out after 5s waiting for output containing "Stopping process"; got:
         Process running...
 --- FAIL: TestSecondSigintForcesPromptExit (5.13s)
-FAIL
-FAIL	github.com/loia5tqd001/go-concurrency-exercises/04-graceful-sigint	12.046s
 FAIL
 ```
 
@@ -48,7 +46,7 @@ The common Go pattern has three parts. Listen for `os.Interrupt` on a
 buffered channel. Run the process in its own goroutine. Run `Stop()` in
 another goroutine. Then `main` can still listen for a second signal.
 
-```go {30,31,32}
+```go {15,16,25-28,33-38}
 package main
 
 import (
@@ -61,30 +59,27 @@ func main() {
 	// Create a process
 	proc := MockProcess{}
 
-	// Run the process (blocking) in the background
-	go proc.Run()
-
-	// Register interest in SIGINT signals; the channel must be buffered
-	// (size >= 1) so signal delivery never blocks, and here we allow
-	// room for both the first and a subsequent signal to be queued.
+	// Register interest in SIGINT before starting the process. Buffer
+	// capacity 2 holds both the first and a forced second signal.
 	sigChan := make(chan os.Signal, 2)
 	signal.Notify(sigChan, os.Interrupt)
+
+	// Run the process (blocking) in the background
+	go proc.Run()
 
 	// Block until the first signal is received
 	<-sigChan
 	fmt.Println("\nFirst signal received, stopping process gracefully...")
 
-	// Try to stop the process gracefully in its own goroutine, so the
-	// main goroutine stays free to keep listening for a second signal
-	// instead of blocking inside proc.Stop().
+	// Try to stop the process gracefully in its own goroutine, so main
+	// stays free to keep listening for a second signal.
 	stopped := make(chan struct{})
 	go func() {
 		proc.Stop()
 		close(stopped)
 	}()
 
-	// Wait for whichever happens first: the graceful stop finishing,
-	// or a second signal telling us to kill it right away.
+	// Wait for the graceful stop or a second signal to kill it at once.
 	select {
 	case <-stopped:
 		fmt.Println("Process gracefully stopped")
@@ -97,33 +92,18 @@ func main() {
 
 ### Why this works
 
-- `go proc.Run()` lets `main` set up signal handling at once.
-- The buffered channel holds both signals. A capacity of 2 is enough. The
-  runtime does not drop or block signal delivery.
+- Calling `signal.Notify` before `go proc.Run()` registers SIGINT handling
+  right away.
+- The buffered channel holds both signals. A capacity of 2 ensures the
+  runtime does not drop signals while `Stop()` runs.
 - `go func() { proc.Stop(); close(stopped) }()` keeps `main` free. A direct
-  `proc.Stop()` call would never return. `main` could not read a second
-  `<-sigChan`. The goroutine lets `select` wait for two outcomes: stop
-  finished, or another signal arrived.
-- `os.Exit(1)` on the second signal stops at once. It does not wait for
-  the graceful stop.
+  `proc.Stop()` call would never return, so `main` could not read a second
+  `<-sigChan`. The goroutine lets `select` wait for both outcomes.
+- `os.Exit(1)` on the second signal stops at once without waiting.
 
-### Verified
-
-`check_test.go` runs the program and sends real `os.Interrupt` signals.
-Both tests pass. The first SIGINT reaches `proc.Stop()`. The second SIGINT
-forces a fast exit even though `Stop()` never returns:
-
-```
-$ go test -v -race ./04-graceful-sigint/...
-=== RUN   TestFirstSigintTriesGracefulStopWithoutExiting
---- PASS: TestFirstSigintTriesGracefulStopWithoutExiting (0.63s)
-=== RUN   TestSecondSigintForcesPromptExit
---- PASS: TestSecondSigintForcesPromptExit (0.14s)
-PASS
-ok  	github.com/loia5tqd001/go-concurrency-exercises/04-graceful-sigint	3.224s
-```
-
-It also passes `go test -race -count=20` with no flakes.
+`check_test.go` sends real `os.Interrupt` signals and passes both
+`TestFirstSigintTriesGracefulStopWithoutExiting` and
+`TestSecondSigintForcesPromptExit` under `go test -race`.
 
 ## Approach 2: bound the wait with a `context.Context` timeout (alternative)
 
@@ -131,7 +111,7 @@ Approach 1 waits for a second signal or a clean stop. This variant adds a
 timeout as a third exit path. The program can stop after a grace period
 even if nobody sends another Ctrl-C:
 
-```go {22,37}
+```go {20,35}
 package main
 
 import (
@@ -144,15 +124,14 @@ import (
 
 func main() {
 	proc := MockProcess{}
-	go proc.Run()
-
 	sigChan := make(chan os.Signal, 2)
 	signal.Notify(sigChan, os.Interrupt)
+	go proc.Run()
 
 	<-sigChan
 	fmt.Println("\nShutting down gracefully (Ctrl-C again to force)...")
 
-	// Bound how long we're willing to wait for a graceful stop.
+	// Bound how long we wait for a graceful stop.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

@@ -1,4 +1,4 @@
-# Non-Blocking Dispatch: A Load Balancer Without Buffer Dependency — Suggested Solution
+# Non-Blocking Dispatch: A Load Balancer That Can't Depend on a Buffer — Suggested Solutions
 
 > **Spoiler warning.** Try the exercise first. Come back if you are stuck.
 
@@ -31,8 +31,8 @@ send.
 
 ```
 --- FAIL: TestBalancerSurvivesBackToBackRequestsOnOneWorker (2.00s)
-    check_test.go:114: request 1 was never dispatched - balancer looks wedged
-    check_test.go:122: request 3 never completed
+    check_test.go:102: request 1 was never dispatched - balancer looks wedged
+    check_test.go:110: request 3 never completed
 ```
 
 With 33's buffer, the bug needed a burst larger than the pool. With
@@ -90,7 +90,9 @@ that send before it checks other cases. If the target `Worker` is not
 ready to receive, `dispatch <- head` is not ready. `Balance` can handle
 `done` or a new `req` instead. It then checks the same `head` again.
 Nothing is lost. `head` stays at the front of `backlog` until a
-`Worker` receives it.
+`Worker` receives it. (In production, zero `backlog[0] = Request{}`
+before shifting `backlog[1:]`, or reset to `nil` when empty. Otherwise,
+completed closures stay pinned in memory.)
 
 ## Why peeking is the right check
 
@@ -167,14 +169,6 @@ dispatch loop must never stop reading `done`.
 - `heap.Fix` works the same way when load rises or falls. Only the
   `pending` change before and after differs.
 
-**Verified**: the naive scaffold passes only two of six tests:
-`TestWorkerInboxIsUnbuffered` and
-`TestBalancerCompletesABurstNoBiggerThanThePool`. Fresh `Worker`s are
-always ready. The other four fail.
-`TestBalancerSurvivesBackToBackRequestsOnOneWorker`,
-`TestBalancerSurvivesMoreRequestsThanWorkers`, and
-`TestBalancerQueuesWithoutASeparateGoroutinePerRequest` each show the
-same `... balancer looks wedged` message as 33's bug.
-`TestBalancerConcurrentSafety` times out under load. The fix above is
-`gofmt` and `vet` clean. It passes `go test -race -count=20` without
-flakes. It also handled an ad hoc 200-request burst against 2 workers.
+All six tests pass under `go test -race`, while the naive scaffold passes
+only `TestWorkerInboxIsUnbuffered` and
+`TestBalancerCompletesABurstNoBiggerThanThePool`.

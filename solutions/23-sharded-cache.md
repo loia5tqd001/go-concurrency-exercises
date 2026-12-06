@@ -1,4 +1,4 @@
-# Sharded Cache: Reducing Lock Contention - Suggested Solutions
+# Sharded Concurrent Cache: Reducing Lock Contention — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `23-sharded-cache/`. Try the exercise first. Come back if you are stuck or want to compare approaches.
 
@@ -25,13 +25,15 @@ func (c *Cache) Do(key string, work func(cur int) int) int {
 
 The lock stays held for the *entire* call to `work`. A slow call for key `"a"` therefore blocks a fast call for key `"b"`. The two keys do not conflict, but they still wait for each other.
 
-Make `Cache` use `N` independent shards, such as `const numShards = 16`. Each shard needs its own mutex and map. Keys in different shards can then run in parallel. Calls for the *same* key stay serialized.
+Make `Cache` use `const numShards = 16` independent shards. Each shard needs its own mutex and map. Keys in different shards run in parallel, while calls for the same key stay serialized.
 
 The exercise fixes the shard function so the tests can rely on it:
 
 ```go
 shardIndex := int(key[0]) % numShards
 ```
+
+An empty key `""` has no first byte. Send it to shard `0` without panicking.
 
 Keep these signatures: `func NewCache() *Cache` and `func (c *Cache) Do(key string, work func(cur int) int) int`.
 
@@ -41,11 +43,11 @@ There is no data race. That is the trap. The single `sync.Mutex` makes every `Do
 
 The bug is a **performance** bug. The lock covers too much code. It covers `work`, not just the map read and write. Calls for unrelated keys still run one after another.
 
-Verified: the naive `main.go` fails only the contention test:
+The naive `main.go` fails only `TestCacheDifferentKeysDontBlockEachOther`:
 
 ```
 --- FAIL: TestCacheDifferentKeysDontBlockEachOther (0.20s)
-    check_test.go:162: cache.Do(keyB, ...) took 180.410208ms, want < 50ms - keyA and keyB
+    check_test.go:134: cache.Do(keyB, ...) took 200.5ms, want < 50ms - keyA and keyB
     are in different shards and must not block each other, but this call appears to have
     waited behind keyA's 200ms lock hold
 FAIL
@@ -61,7 +63,7 @@ Inside `synctest.Test`, the fake clock would run forever. It would not see the b
 
 ## Approach 1: fixed sharding by first byte
 
-```go {50,59,61}
+```go {40,49,51,52}
 package main
 
 import (
@@ -95,9 +97,8 @@ func NewCache() *Cache {
 	return c
 }
 
-// shardFor picks the shard responsible for key, using the key's first
-// byte mod numShards. Empty keys are not expected by this exercise,
-// but are mapped to shard 0 rather than panicking.
+// shardFor picks the shard responsible for key using its first byte
+// mod numShards. Empty keys map to shard 0 so key[0] never panics.
 func (c *Cache) shardFor(key string) *shard {
 	if len(key) == 0 {
 		return c.shards[0]
@@ -153,15 +154,15 @@ func main() {
 Design notes:
 
 - **The test keeps its own `referenceNumShards` constant.** This avoids a same-package name collision. Solvers can still use the natural `numShards` name.
-- **`shardFor` uses the exact formula from the exercise:** `int(key[0]) % 16`. The test runs from `check_test.go`. The variables `keyA` and `keyB` use known first bytes.
-- **The test sets `keyA = "apple-key"` and `keyB = "banana-key"`.** The variables `keyA` and `keyB` therefore have known first bytes.
+- **`shardFor` uses the exact formula from the exercise:** `int(key[0]) % 16`.
+- **`check_test.go` sets `keyA = "apple-key"` and `keyB = "banana-key"`.** Their known first bytes let the contention test isolate two shards.
 - **The test keys map to different shards.** The first byte `'a'` is 97, and `97 % 16 = 1`. The first byte `'b'` is 98, and `98 % 16 = 2`.
 - **The test checks that mapping.** Its `init()` panics if both keys map to the same shard. A solution must use first-byte mod 16, or match it for these keys.
 - **Each shard owns its mutex and map.** The type is `type shard struct { mu sync.Mutex; data map[string]int }`. Per-key locks do not share one map. Locking shard `i` is enough to read or write any key in shard `i`.
 - **`Do` uses the same critical section as the naive version:** lock, read, call `work`, write, unlock. The lock now covers one shard, not the whole cache. `work` still runs under the lock, which same-key serialization requires.
 - **A fixed shard count uses fixed memory.** `NewCache` creates exactly 16 mutex and map pairs. The number of keys does not change that.
 
-**Verified:** The naive `main.go` fails `TestCacheDifferentKeysDontBlockEachOther`. The other two tests pass. This solution passes `go test -race -count=1 ./...` five times in a row. The runs include the real-clock contention test and the 50-goroutine same-key test under `-race`.
+All three tests pass under `go test -race`, including the contention test and the 50-goroutine same-key test.
 
 ## Approach 2: per-key locks via `sync.Map` (alternative)
 
@@ -254,7 +255,7 @@ Design notes and differences from Approach 1:
 - **The cost is permanent, unbounded memory growth.** Every key used by `Do` keeps a `*sync.Mutex` entry in `locks` forever. Nothing evicts it. A cache with millions of keys keeps millions of mutex entries. Those entries stay even after their values stop mattering. Approach 1 uses fixed memory because it has 16 shards. Per-key locks allow more concurrency but can grow without limit.
 - **`sync.Map` targets a different access pattern.** It works best with one write and many reads. It also helps when goroutines use separate key sets. A cache that constantly creates keys does not fit well. `sync.Map` is still correct, but not a clear win.
 
-**Verified:** `go build ./...` is clean. `go test -race -count=1 ./...` passes five times in a row. The runs cover all three tests.
+All three tests pass under `go test -race`.
 
 ## Key takeaways
 

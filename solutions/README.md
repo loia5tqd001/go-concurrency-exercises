@@ -43,7 +43,7 @@
 | 21 | Dining Philosophers: Deadlock Avoidance | [21-dining-philosophers.md](21-dining-philosophers.md) |
 | 22 | Circuit Breaker: Protecting a Flaky Payment Gateway | [22-circuit-breaker.md](22-circuit-breaker.md) |
 | 23 | Sharded Concurrent Cache: Reducing Lock Contention | [23-sharded-cache.md](23-sharded-cache.md) |
-| 24 | Priority Worker Pool: Weighted Scheduling | [24-priority-worker-pool.md](24-priority-worker-pool.md) |
+| 24 | Priority Worker Pool: Priority Scheduling | [24-priority-worker-pool.md](24-priority-worker-pool.md) |
 | 25 | Graceful Multi-Stage Shutdown | [25-graceful-multistage-shutdown.md](25-graceful-multistage-shutdown.md) |
 | 26 | Pipeline Error Handling: Result Values Instead of Aborting | [26-pipeline-error-handling.md](26-pipeline-error-handling.md) |
 | 27 | Heartbeats: Detecting a Stalled Worker Before It's Too Late | [27-heartbeats.md](27-heartbeats.md) |

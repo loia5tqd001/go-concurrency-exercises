@@ -770,3 +770,32 @@ test("slice cells stay inside their background", () => {
     }
   }
 });
+
+test("only resident goroutines parked after main returns end as parked, not leak", () => {
+  const run = runModel(
+    model({
+      jobs: channel({ label: "jobs", pos: at(), cap: 0 }),
+      w: goroutine({ label: "worker", pos: at(), resident: true, program: function* () { yield recv("jobs"); } }),
+      m: goroutine({ label: "main", pos: at(), main: true, program: function* () { yield work(5); } }),
+    }),
+  );
+  assert.equal(run.outcome, "parked");
+  assert.equal(run.world.g.w!.status, "blocked");
+  assert.equal(run.verdict, "");
+});
+
+test("mixed resident and non-resident goroutines after main returns leak only the non-resident ones", () => {
+  const run = runModel(
+    model({
+      jobs: channel({ label: "jobs", pos: at(), cap: 0 }),
+      w: goroutine({ label: "worker", pos: at(), resident: true, program: function* () { yield recv("jobs"); } }),
+      stray: goroutine({ label: "stray", pos: at(), program: function* () { yield recv("jobs"); } }),
+      m: goroutine({ label: "main", pos: at(), main: true, program: function* () { yield work(5); } }),
+    }),
+  );
+  assert.equal(run.outcome, "leak");
+  assert.equal(run.world.g.w!.status, "blocked");
+  assert.equal(run.world.g.stray!.status, "leaked");
+  assert.match(run.verdict, /stray/);
+  assert.doesNotMatch(run.verdict, /worker/);
+});

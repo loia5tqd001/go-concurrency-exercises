@@ -1,4 +1,4 @@
-# Protect a flaky payment gateway with a circuit breaker
+# Circuit Breaker: Protecting a Flaky Payment Gateway — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `22-circuit-breaker/`. Try the exercise first. Come back if you get stuck.
 
@@ -25,9 +25,7 @@ func (cb *CircuitBreaker) Execute(amountCents int) error {
 - Half-Open lets in one trial call. Success returns to Closed and resets the failure count to 0.
 - A failed trial returns to Open and starts a new cooldown.
 
-Keep the `CircuitBreaker` type and `Execute(amountCents int) error` signature. Do not change the method.
-
-Also provide `var ErrCircuitOpen = errors.New(...)`. Callers must be able to test it with `errors.Is`.
+Keep `NewCircuitBreaker`, `Execute`, and `ErrCircuitOpen` unchanged. Callers must still be able to test `ErrCircuitOpen` with `errors.Is`.
 
 ## Why the naive version is wrong
 
@@ -37,19 +35,19 @@ Also provide `var ErrCircuitOpen = errors.New(...)`. Callers must be able to tes
 - Every call reaches `gateway.Charge`, even after an hour of failures. A struggling service gets no rest.
 - The code declares `ErrCircuitOpen`, but nothing returns it.
 
-I ran `check_test.go` against the naive `main.go`. Three of five tests fail:
+Running `check_test.go` against the starter `main.go` fails three of the five tests:
 
 ```
 === RUN   TestCircuitOpensAfterThreshold
-    check_test.go:92: expected ErrCircuitOpen on 6th call, got payment gateway: connection down
+    check_test.go:78: expected ErrCircuitOpen on 6th call, got payment gateway: connection down
 --- FAIL: TestCircuitOpensAfterThreshold (0.00s)
 === RUN   TestCircuitHalfOpenRecovery
-    check_test.go:117: expected breaker to be open, got payment gateway: connection down
+    check_test.go:101: expected breaker to be open, got payment gateway: connection down
 --- FAIL: TestCircuitHalfOpenRecovery (0.00s)
 === RUN   TestCircuitClosedDoesNotSerializeOnGatewayCall
 --- PASS: TestCircuitClosedDoesNotSerializeOnGatewayCall (0.15s)
 === RUN   TestCircuitHalfOpenTrialFailsFastForOthers
-    check_test.go:224: expected concurrent call during the half-open trial to get ErrCircuitOpen, got <nil>
+    check_test.go:184: expected concurrent call during the half-open trial to get ErrCircuitOpen, got <nil>
 --- FAIL: TestCircuitHalfOpenTrialFailsFastForOthers (2.21s)
 === RUN   TestCircuitConcurrentSafety
 --- PASS: TestCircuitConcurrentSafety (0.00s)
@@ -68,7 +66,7 @@ It uses `waitWithTimeout` and `executeWithTimeout`. A self-deadlocking version f
 
 ## Approach 1: mutex-protected state machine
 
-```go {53,54,79,80}
+```go {53,58,80,81,102,119}
 package main
 
 import (
@@ -121,56 +119,59 @@ func NewCircuitBreaker(gateway *PaymentGateway) *CircuitBreaker {
 // Execute attempts to charge amountCents through the wrapped gateway,
 // applying circuit-breaker protection.
 func (cb *CircuitBreaker) Execute(amountCents int) error {
-	if !cb.allow() {
+	allowed, trial := cb.allow()
+	if !allowed {
 		return ErrCircuitOpen
 	}
 
 	err := cb.gateway.Charge(amountCents)
-	cb.afterCall(err)
+	cb.afterCall(err, trial)
 	return err
 }
 
 // allow decides, under lock, whether this call may proceed to the
 // gateway. It also performs the Open -> Half-Open transition once the
 // cooldown has elapsed, and reserves the single half-open trial slot.
-func (cb *CircuitBreaker) allow() bool {
+func (cb *CircuitBreaker) allow() (allowed, trial bool) {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 
 	switch cb.state {
 	case stateClosed:
-		return true
+		return true, false
 
 	case stateOpen:
 		if time.Since(cb.openedAt) < cooldownPeriod {
-			return false
+			return false, false
 		}
 		// Cooldown elapsed: move to half-open and let this call be
 		// the single trial.
 		cb.state = stateHalfOpen
 		cb.halfOpenInFlight = true
-		return true
+		return true, true
 
 	case stateHalfOpen:
 		if cb.halfOpenInFlight {
 			// Trial slot already taken; fail fast.
-			return false
+			return false, false
 		}
 		cb.halfOpenInFlight = true
-		return true
+		return true, true
 	}
 
-	return false
+	return false, false
 }
 
 // afterCall records the outcome of a call that was allowed through to
 // the gateway and updates the state machine accordingly.
-func (cb *CircuitBreaker) afterCall(err error) {
+func (cb *CircuitBreaker) afterCall(err error, trial bool) {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 
-	switch cb.state {
-	case stateHalfOpen:
+	if trial {
+		if cb.state != stateHalfOpen {
+			return
+		}
 		cb.halfOpenInFlight = false
 		if err == nil {
 			cb.state = stateClosed
@@ -179,16 +180,21 @@ func (cb *CircuitBreaker) afterCall(err error) {
 			cb.state = stateOpen
 			cb.openedAt = time.Now()
 		}
+		return
+	}
 
-	default: // stateClosed (stateOpen can't reach here: allow() rejects it)
-		if err == nil {
-			cb.consecutiveFails = 0
-		} else {
-			cb.consecutiveFails++
-			if cb.consecutiveFails >= failureThreshold {
-				cb.state = stateOpen
-				cb.openedAt = time.Now()
-			}
+	// Ignore closed-phase stragglers that finish after the breaker
+	// already opened.
+	if cb.state != stateClosed {
+		return
+	}
+	if err == nil {
+		cb.consecutiveFails = 0
+	} else {
+		cb.consecutiveFails++
+		if cb.consecutiveFails >= failureThreshold {
+			cb.state = stateOpen
+			cb.openedAt = time.Now()
 		}
 	}
 }
@@ -216,16 +222,10 @@ Design notes:
 - Two goroutines cannot both see the cooldown end and both take the trial.
 - `Execute` calls `cb.gateway.Charge` outside the lock. It runs between `allow()` and `afterCall()`.
 - Holding `cb.mu` during a slow network call would serialize all callers. Healthy traffic must still run at the same time.
-- The `default` branch in `afterCall` relies on a rule. `allow()` returns `true` only for Closed or Half-Open calls. It never lets through Open.
-- The `switch` separates a half-open trial from a normal closed call. No third case can reach it.
+- `allow()` returns a `trial` flag alongside `allowed`. That tells `afterCall` whether the call holds the half-open trial slot.
+- A slow call started in Closed may finish after the breaker opens. Checking `cb.state == stateClosed` ignores that stale result.
 
-I tested this in a scratch copy. The naive `main.go` fails the three tests above. The solution passes `go test -race -count=5 ./...` with no flakes.
-
-This includes `TestCircuitHalfOpenRecovery`, which uses `synctest.Test` and sleeps past the 2-second cooldown.
-
-It also includes `TestCircuitHalfOpenTrialFailsFastForOthers`, which uses real time to catch a trial-slot leak.
-
-`TestCircuitConcurrentSafety` calls `Execute` from 50 goroutines under `-race`.
+This passes `go test -race`, including `TestCircuitHalfOpenRecovery`, `TestCircuitHalfOpenTrialFailsFastForOthers`, and `TestCircuitConcurrentSafety`.
 
 ## Approach 2: lock-free state machine with `sync/atomic` (alternative)
 
@@ -235,7 +235,7 @@ The cooldown deadline is an `int64` in Unix nanoseconds. The half-open trial gua
 
 Each field is an independent atomic. No `sync.Mutex` is used.
 
-```go {71,74,102,103,104,118,119}
+```go {44,72,75,91,106}
 package main
 
 import (
@@ -279,24 +279,25 @@ func NewCircuitBreaker(gateway *PaymentGateway) *CircuitBreaker {
 }
 
 func (cb *CircuitBreaker) Execute(amountCents int) error {
-	if !cb.allow() {
+	allowed, trial := cb.allow()
+	if !allowed {
 		return ErrCircuitOpen
 	}
 	err := cb.gateway.Charge(amountCents)
-	cb.afterCall(err)
+	cb.afterCall(err, trial)
 	return err
 }
 
-func (cb *CircuitBreaker) allow() bool {
+func (cb *CircuitBreaker) allow() (allowed, trial bool) {
 	for {
 		switch atomic.LoadInt32(&cb.state) {
 		case stateClosed:
-			return true
+			return true, false
 
 		case stateOpen:
 			openedAt := atomic.LoadInt64(&cb.openedAtNano)
 			if time.Since(time.Unix(0, openedAt)) < cooldownPeriod {
-				return false
+				return false, false
 			}
 
 			// Cooldown elapsed. Claim the trial slot BEFORE
@@ -313,20 +314,22 @@ func (cb *CircuitBreaker) allow() bool {
 				atomic.StoreInt32(&cb.halfOpenInFlight, 0)
 				continue
 			}
-			return true
+			return true, true
 
 		case stateHalfOpen:
 			if atomic.CompareAndSwapInt32(&cb.halfOpenInFlight, 0, 1) {
-				return true
+				return true, true
 			}
-			return false // trial slot already taken
+			return false, false // trial slot already taken
 		}
 	}
 }
 
-func (cb *CircuitBreaker) afterCall(err error) {
-	switch atomic.LoadInt32(&cb.state) {
-	case stateHalfOpen:
+func (cb *CircuitBreaker) afterCall(err error, trial bool) {
+	if trial {
+		if atomic.LoadInt32(&cb.state) != stateHalfOpen {
+			return
+		}
 		if err == nil {
 			atomic.StoreInt32(&cb.consecutiveFails, 0)
 			atomic.StoreInt32(&cb.state, stateClosed)
@@ -341,21 +344,26 @@ func (cb *CircuitBreaker) afterCall(err error) {
 			atomic.StoreInt32(&cb.state, stateOpen)
 			atomic.StoreInt32(&cb.halfOpenInFlight, 0)
 		}
+		return
+	}
 
-	default: // stateClosed
-		if err == nil {
-			atomic.StoreInt32(&cb.consecutiveFails, 0)
-			return
-		}
-		fails := atomic.AddInt32(&cb.consecutiveFails, 1)
-		if fails >= failureThreshold {
-			// Same ordering concern: set the deadline before the
-			// state that makes it visible, so nobody can observe
-			// stateOpen next to a stale (or zero-value) openedAtNano
-			// and wrongly conclude the cooldown already elapsed.
-			atomic.StoreInt64(&cb.openedAtNano, time.Now().UnixNano())
-			atomic.CompareAndSwapInt32(&cb.state, stateClosed, stateOpen)
-		}
+	// Ignore closed-phase stragglers that finish after the breaker
+	// already opened.
+	if atomic.LoadInt32(&cb.state) != stateClosed {
+		return
+	}
+	if err == nil {
+		atomic.StoreInt32(&cb.consecutiveFails, 0)
+		return
+	}
+	fails := atomic.AddInt32(&cb.consecutiveFails, 1)
+	if fails >= failureThreshold {
+		// Same ordering concern: set the deadline before the
+		// state that makes it visible, so nobody can observe
+		// stateOpen next to a stale (or zero-value) openedAtNano
+		// and wrongly conclude the cooldown already elapsed.
+		atomic.StoreInt64(&cb.openedAtNano, time.Now().UnixNano())
+		atomic.CompareAndSwapInt32(&cb.state, stateClosed, stateOpen)
 	}
 }
 
@@ -395,9 +403,7 @@ Design notes and tradeoffs:
 - `gateway.Charge` runs outside either lock. The mutex version is usually the better default.
 - Use atomics only when profiling shows lock contention on the breaker.
 
-I tested this in the same scratch copy. I replaced the mutex version with this code. `go build ./...` is clean.
-
-`go test -race -count=5 ./...` passed with no flakes. It covered the same tests, including the `synctest` recovery test, the real-time trial test, and the 50-goroutine safety test.
+It passes `go test -race` across the recovery, trial, and 50-goroutine safety tests.
 
 ## Key takeaways
 

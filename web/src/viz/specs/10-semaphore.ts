@@ -223,7 +223,7 @@ export default defineViz({
   schema: 3,
   exercise: "10-semaphore",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:aaf9743b", goal: "fnv1a:aaf9743b" },
+  diagrams: { today: "fnv1a:d9a50b5f", goal: "fnv1a:d9a50b5f" },
   constants: K,
   scenes: [
     {
@@ -257,7 +257,7 @@ export default defineViz({
           },
           {
             when: { op: "end" },
-            say: `At ${K.latency.value} ms the ${K.apiMax.value} accepted calls end. ${N - K.apiMax.value} of ${N} results are ERR. The test fails.`,
+            say: `At ${K.latency.value} ms the ${K.apiMax.value} accepted calls end. ${N - K.apiMax.value} of ${N} results are ERROR. The test fails.`,
           },
         ],
         tests,

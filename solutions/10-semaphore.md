@@ -53,12 +53,12 @@ more than 3 calls. With 12 requests, the code often exceeds that limit:
 
 ```
 --- FAIL: TestFetchAllRespectsSemaphoreLimit (0.10s)
-    check_test.go:77: API high-water mark = 4, want <= 2; FetchAll is not
+    check_test.go:64: API high-water mark = 4, want <= 2; FetchAll is not
         bounding its own concurrency strictly below the API's limit of 3
-    check_test.go:84: result for "request-0" = "ERROR: too many concurrent
+    check_test.go:71: result for "request-0" = "ERROR: too many concurrent
         requests"; a properly bounded FetchAll should never trip the API's
         own rejection logic
-    check_test.go:84: result for "request-1" = "ERROR: too many concurrent
+    check_test.go:71: result for "request-1" = "ERROR: too many concurrent
         requests"; ...
 FAIL
 ```
@@ -102,10 +102,9 @@ func FetchAll(api *FlakyAPI, reqs []string) []string {
 }
 ```
 
-This keeps one goroutine per request and uses `sync.WaitGroup`, also
-called `WaitGroup`. It adds one semaphore.
-`sem := make(chan struct{}, maxInFlight)` is a buffered channel with
-`maxInFlight` slots.
+This keeps one goroutine per request with `sync.WaitGroup`, and adds one
+semaphore. `sem := make(chan struct{}, maxInFlight)` is a buffered
+channel with `maxInFlight` slots.
 
 `sem <- struct{}{}` acquires a slot. It waits when the channel is full.
 `<-sem` releases the slot. Wrap release in `defer`, so a panic still

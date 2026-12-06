@@ -1,60 +1,52 @@
 # Actor Model: A Bank Account With No Locks
 
-`Account` should handle `Deposit`, `Withdraw`, and `Balance` calls from
-many goroutines safely.
+`Account` must handle `Deposit`, `Withdraw`, and `Balance` safely from
+many goroutines without any locks.
 
-Today, `balance` is read and written directly without protection.
-`Withdraw` also does not check funds. The balance can go below zero.
+Today in [main.go](./main.go), `balance` is read and written directly
+with no synchronization, and `Withdraw` never checks funds:
 
 ```
-today:  goroutine A ─┐
-        goroutine B ─┼─▶ read-modify-write a.balance directly ─▶ races
-        goroutine C ─┘
+today: goroutine A ┐
+       goroutine B ┼─▶ read/write a.balance directly ─▶ races
+       goroutine C ┘
 
-goal:   goroutine A ─┐        request           actor goroutine
-        goroutine B ─┼─▶ {op, amount, reply} ─▶ owns balance, one
-        goroutine C ─┘                         │ request at a time
-                     ◀───────────── reply ─────┘
+goal: goroutine A ┐   request            actor goroutine
+      goroutine B ┼─▶ {op, amt, reply} ─▶ owns balance, 1 by 1
+      goroutine C ┘                     │
+                  ◀────────── reply ────┘
 ```
 
-Reimplement `Account` with the actor pattern instead of a mutex.
-`NewAccount` starts one long-lived goroutine. That goroutine owns
-`balance` and handles one request at a time. It reads requests from an
-unexported channel of request structs.
+## Your task
 
-`Deposit`, `Withdraw`, and `Balance` each send one request. They wait
-for the actor's reply before they return. `Deposit` ignores the reply
-value, but it must still receive it. All access to `balance` must go
-through the actor. Do not use `sync.Mutex` or any other lock.
+Rewrite `Account` in [main.go](./main.go) using the actor pattern to
+pass [check_test.go](./check_test.go):
 
-If `amount` is greater than `balance`, `Withdraw` returns
-`ErrInsufficientFunds`. It must leave `balance` unchanged. The actor
-checks this when it handles the request. The function signatures must
-stay the same:
+- `NewAccount(initial int)` starts one long-lived goroutine that owns
+  `balance` exclusively and serves requests from a channel one by one.
+- `Deposit`, `Withdraw`, and `Balance` send a request and wait for a
+  reply (if `Deposit` uses a reply channel, it must receive the reply so
+  unbuffered replies never wedge the actor).
+- Reject withdrawals exceeding `balance` with `ErrInsufficientFunds` and
+  leave `balance` unchanged.
+- Implement `Close()` to stop the actor goroutine cleanly.
+- No locks or atomics: `TestMainDoesNotUseLocks` parses `main.go`'s AST
+  and rejects `sync.Mutex`, `sync.RWMutex`, `sync.Map`, and `sync/atomic`.
+  (Using `sync.WaitGroup` in `main()` is fine.)
+
+Keep these signatures:
 
 ```go
 func NewAccount(initial int) *Account
 func (a *Account) Deposit(amount int)
 func (a *Account) Withdraw(amount int) error
 func (a *Account) Balance() int
-```
-
-The actor goroutine runs until it is told to stop. `Account` therefore
-needs a `Close` method:
-
-```go
 func (a *Account) Close()
 ```
 
-`Close` must stop the actor goroutine. The goroutine must exit shortly
-after `Close`. The tests do not call `Deposit`, `Withdraw`, or
-`Balance` after `Close`. Their behavior after close is up to you.
-
 ## Test your solution
-
-To complete this exercise, you must pass the tests:
 
 ```
 go test
-go test --race
+go test -race
 ```

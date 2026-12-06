@@ -64,7 +64,7 @@ export default defineViz({
   schema: 3,
   exercise: "16-errgroup-failfast",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:0e53606b", goal: "fnv1a:0e53606b" },
+  diagrams: { today: "fnv1a:1eb13d42", goal: "fnv1a:1eb13d42" },
   constants: K,
   scenes: [
     {

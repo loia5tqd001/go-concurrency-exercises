@@ -1,47 +1,45 @@
 # Fan-Out, Fan-In: Concurrent Thumbnail Generation
 
-`GenerateThumbnails` makes one thumbnail for each URL. It calls
-`ProcessImage` for each one. That call is slow. It waits for a fixed
-time before it returns. The current code handles URLs one by one. The
-total time grows with the URL count.
+`GenerateThumbnails` takes a slice of image URLs and calls `ProcessImage`
+from [mockimageprocessor.go](./mockimageprocessor.go) on each one. Each
+call takes 150ms. Right now the loop in [main.go](./main.go) runs one
+image after another, so total time grows linearly with URL count.
 
 ```
-today: 1 goroutine, 10 images × 150ms each = 1.5s
+today: 1 goroutine, 10 images × 150ms = 1.5s
 
   img1  ──▶ ProcessImage ──▶ thumb1
-  img2  ──▶ ProcessImage ──▶ thumb2
   ...
-  img10 ──▶ ProcessImage ──▶ thumb10
-  (each call waits for the previous one to return)
+  img10 ──▶ ProcessImage ──▶ thumb10  (waits for previous)
 
-goal: 10 fan-out goroutines (one per URL), all at once, ~150ms for all 10
+goal: 10 goroutines (one per URL), ~150ms total
 
   img1  ──▶ ProcessImage ─┐
-  img2  ──▶ ProcessImage ─┤
   ...                     ├──▶ fan-in ──▶ []Thumbnail × 10
   img10 ──▶ ProcessImage ─┘
 ```
 
-Change `GenerateThumbnails` so the image work runs at the same time.
-Collect every result into one slice. Return one result for each URL.
-Do not drop, duplicate, or race on data.
+## Your task
 
-One goroutine per URL is fine. A `sync.WaitGroup` can wait for all
-results. You do not need a fixed worker pool here. Pool size is covered
-later in
-[10-semaphore](../10-semaphore) and [11-worker-pool](../11-worker-pool).
-
-Keep the function signature:
+Update `GenerateThumbnails` in [main.go](./main.go) to pass all tests in
+[check_test.go](./check_test.go):
 
 ```go
 func GenerateThumbnails(urls []string) []Thumbnail
 ```
 
-## Test your solution
+- Run the `ProcessImage` calls concurrently so 10 images finish well under
+  the 500ms budget in `TestGenerateThumbnailsConcurrency`.
+- Return one `Thumbnail` per input URL with no drops, duplicates, or
+  data races.
+- Result order does not matter; `check_test.go` checks results by URL.
+- One goroutine per URL with `sync.WaitGroup` is enough here. Fixed
+  worker pools come later in [10-semaphore](../10-semaphore) and
+  [11-worker-pool](../11-worker-pool).
 
-Pass these tests:
+## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```

@@ -7,7 +7,7 @@
 // The engine cannot conditionally create a time.AfterFunc callback. In the
 // wait scene the callback exists only because the timer actually fires. In
 // the rollover scene a count fire stops the current timer before it can run.
-// That scene is visibly labelled Stop: it does not exercise Stop returning
+// That scene is labelled Roll: it does not exercise Stop returning
 // false after a callback has already started. The single timer node stands for
 // the current batch's own timer, and the code excerpt carries the per-batch
 // c.batch == b guard.
@@ -103,7 +103,7 @@ const tests: Record<string, TestDef> = {
   },
 };
 
-const solutionOpen = (owner: "add" | "test") => `
+const solutionOpen = (owner: string) => `
 @${owner} func (c *Collector) Add(request int) <-chan Result {
 @${owner} \tch := make(chan Result, 1)
 
@@ -131,22 +131,22 @@ const solutionOpen = (owner: "add" | "test") => `
 @${owner} \treturn ch
 @${owner} }
 
-@test // openBatch returns the batch new requests should join, opening a
-@test // fresh one (and arming its deadline timer, if configured) if none is
-@test // currently open. Must be called with c.mu held.
-@test func (c *Collector) openBatch() *batch {
-@test \tif c.batch != nil {
-@test \t\treturn c.batch
-@test \t}
-@test \tb := &batch{}
-@test \tc.batch = b
-@test \tif c.cfg.MaxWait > 0 {
-@test \t\tb.timer = time.AfterFunc(c.cfg.MaxWait, func() { c.onDeadline(b) })
-@test \t}
-@test \treturn b
-@test }`;
+@${owner} // openBatch returns the batch new requests should join, opening a
+@${owner} // fresh one (and arming its deadline timer, if configured) if none is
+@${owner} // currently open. Must be called with c.mu held.
+@${owner} func (c *Collector) openBatch() *batch {
+@${owner} \tif c.batch != nil {
+@${owner} \t\treturn c.batch
+@${owner} \t}
+@${owner} \tb := &batch{}
+@${owner} \tc.batch = b
+@${owner} \tif c.cfg.MaxWait > 0 {
+@${owner} \t\tb.timer = time.AfterFunc(c.cfg.MaxWait, func() { c.onDeadline(b) })
+@${owner} \t}
+@${owner} \treturn b
+@${owner} }`;
 
-const solutionDetach = (owner: "deadline" | "test") => `
+const solutionDetach = (owner: string) => `
 @${owner} // detach marks b as fired - idempotent, only the first caller (from
 @${owner} // whichever trigger: count reached, deadline, or Close) ever gets
 @${owner} // true back - and detaches it from c.batch if it's still current.
@@ -176,7 +176,7 @@ const solutionDetach = (owner: "deadline" | "test") => `
 @${owner} \t}
 @${owner} }`;
 
-const solutionExecute = (owner: "execute" | "test") => `
+const solutionExecute = (owner: string) => `
 @${owner} func (c *Collector) startExecute(b *batch) {
 @${owner} \tgo func() {
 @${owner} \t\tdefer c.inflight.Done()
@@ -291,7 +291,7 @@ export default defineViz({
   exercise: "36-batch-collector",
   // The first fence is the Today/Goal door. The second is the trigger-race
   // trap, which the Inside scenes use as source material.
-  diagrams: { today: "fnv1a:a7be099a", goal: "fnv1a:a7be099a" },
+  diagrams: { today: "fnv1a:c0183b33", goal: "fnv1a:c0183b33" },
   constants: K,
   scenes: [
     {
@@ -359,7 +359,7 @@ export default defineViz({
       id: "goal",
       chip: "Goal",
       tier: "goal",
-      summary: `${FULL} callers submit into one batch. fn runs once. Every caller receives the response for its own request.`,
+      summary: `${FULL} callers add into one batch. fn runs once. Every caller receives the response for its own request.`,
       model: {
         nodes: {
           test: goroutine({
@@ -376,7 +376,7 @@ export default defineViz({
               yield wait("wg");
             },
           }),
-          submitted: waitgroup({ label: "submit", pos: [0, 0] }),
+          submitted: waitgroup({ label: "adds", pos: [0, 0] }),
           delivered: waitgroup({ label: "done", pos: [1, 4] }),
           wg: waitgroup({ label: "wg", pos: [3, 4] }),
           caller: callerProgram(function* ({ i }: { i: number }) {
@@ -404,11 +404,11 @@ export default defineViz({
           responses: slice({ label: "responses", pos: [4, 2], size: FULL }),
           Call: fact({ label: "Call", pos: [4, 1], value: 0, limit: 1 }),
         },
-        insight: `All ${FULL} requests enter one batch. fn runs once after every caller submits. It writes one response per request position. It then releases all callers.`,
+        insight: `All ${FULL} requests enter one batch. fn runs once after every caller adds. It writes one response per request position. It then releases all callers.`,
         stops: [
           {
             when: { op: "work", g: "fn" },
-            say: "The batch is full. One fn call sees all five submitted requests.",
+            say: "The batch is full. One fn call sees all five added requests.",
           },
           {
             when: { op: "put", g: "fn", nth: FULL },
@@ -458,8 +458,8 @@ export default defineViz({
             spawned: true,
             program: function* () {
               yield recv("MaxWait", { at: "func() { c.onDeadline(b) }" });
-              yield stop("MaxWait", { at: "b.timer.Stop()" });
               yield lock("mu", { at: "c.mu.Lock()" });
+              yield stop("MaxWait", { at: "b.timer.Stop()" });
               yield set("fired", "yes", { at: "b.fired = true" });
               yield set("batch", "nil", { at: "c.batch = nil" });
               yield unlock("mu", { at: "c.mu.Unlock()" });
@@ -509,10 +509,10 @@ export default defineViz({
     },
     {
       id: "roll",
-      chip: "Stop",
+      chip: "Roll",
       tier: "inside",
       summary:
-        "Each count trigger stops MaxWait before it runs. This scene does not test a callback already running or Stop returning false.",
+        "Each full wave fills one batch, stops MaxWait, and runs fn. Later waves open fresh batches.",
       model: {
         nodes: {
           test: goroutine({
@@ -542,7 +542,7 @@ export default defineViz({
           results: slice({ label: "results", pos: [5, 2], size: ROLL_SIZE * ROLL_BATCHES }),
           ready: channel({ label: "ready", pos: [4, 3], cap: 0 }),
         },
-        insight: `This scene shows the stop-before-fire order. Each wave fills four slots. It stops MaxWait before the callback starts. Each execution writes four ordered results. The scene does not model Stop returning false after a callback starts.`,
+        insight: `Each wave fills four requests under mu. The fourth call stops MaxWait, detaches the batch, and starts fn. Later waves open fresh batches so responses stay separated.`,
         stops: [
           {
             when: { op: "stop", node: "MaxWait" },
@@ -560,7 +560,7 @@ export default defineViz({
         tests: { roll: tests.roll! },
         code: {
           file: "solution",
-          text: `${solutionOpen("test")}\n…\n${solutionDetach("test")}\n…\n${solutionExecute("test")}`,
+          text: `${solutionOpen("callerA,callerB,callerC")}\n…\n${solutionDetach("callerA,callerB,callerC")}\n…\n${solutionExecute("execA,execB,execC")}`,
         },
         expect: { outcome: "ok", tests: { roll: "pass" } },
       },
@@ -595,7 +595,7 @@ export default defineViz({
             },
           }),
           add: goroutine({
-            label: "add[*]",
+            label: "add",
             pos: [1, 0],
             count: CLOSE_BATCH,
             spawned: true,
@@ -676,7 +676,7 @@ export default defineViz({
         clock: { unit: "ms", budget: { at: K.recvTimeoutS.value * 1000, label: "recv timeout" } },
         code: {
           file: "solution",
-          text: `${solutionOpen("add")}\n…\n${solutionDetach("test")}\n…\n${SOLUTION_CLOSE}\n…\n${solutionExecute("execute")}`,
+          text: `${solutionOpen("add")}\n…\n${solutionDetach("add,test")}\n…\n${SOLUTION_CLOSE}\n…\n${solutionExecute("execute")}`,
         },
         expect: { outcome: "ok", t: K.closeDeadline.value, tests: { close: "pass" } },
       },

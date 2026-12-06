@@ -76,7 +76,7 @@ export default defineViz({
   schema: 3,
   exercise: "07-or-done-channel",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:cfed0d46", goal: "fnv1a:cfed0d46" },
+  diagrams: { today: "fnv1a:8612c10e", goal: "fnv1a:8612c10e" },
   constants: K,
   scenes: [
     {

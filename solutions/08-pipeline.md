@@ -41,8 +41,8 @@ func Pipeline(done <-chan struct{}, nums ...int) []int {
 }
 ```
 
-Turn each stage into a goroutine. It must read and write channels instead
-of slices. These signatures must stay exact:
+Turn each stage into a goroutine reading and writing channels instead of
+slices. Use these signatures:
 
 ```go
 func generator(done <-chan struct{}, nums ...int) <-chan int
@@ -64,17 +64,16 @@ It fails speed and shutdown:
 
 ```
 --- FAIL: TestPipelineStagesOverlap (0.00s)
-    check_test.go:79: Pipeline took 400ms to process 20 items; want well under 250ms - looks like generator, square, and keepEven are running one at a time over the whole batch instead of overlapping as a pipeline
+    check_test.go:67: Pipeline took 400ms to process 20 items; want well under 250ms - looks like generator, square, and keepEven are running one at a time over the whole batch instead of overlapping as a pipeline
 --- FAIL: TestPipelineStopsEarly (0.00s)
-    check_test.go:117: Pipeline took 2s to return after done was closed while processing 100 items; want well under 200ms - looks like the pipeline keeps working through the entire input instead of stopping once done fires
+    check_test.go:97: Pipeline took 2s to return after done was closed while processing 100 items; want well under 200ms - looks like the pipeline keeps working through the entire input instead of stopping once done fires
 ```
 
 Each stage builds a full slice, which causes two problems:
 
-1. **No overlap.** `generator` must finish every item before `square`
-   starts. `square` must finish before `keepEven` starts. With 20 items
-   and `WorkLatency` per stage, the cost is about
-   `3 * 20 * WorkLatency`.
+1. **No overlap.** `generator` emits all 20 items, `square` takes
+   `20 × WorkLatency` (200ms), and `keepEven` takes another 200ms. Total
+   time is `2 × 20 × WorkLatency` (400ms).
 2. **No early exit.** `done` is a parameter, but no stage checks it.
    `generator`, `square`, and `keepEven` keep working after the caller
    stops waiting.
@@ -192,8 +191,8 @@ How it works:
 - `square` and `keepEven` use `select` while reading from `in` and while
   sending to `out`. Their read branches are `case n, ok := <-in` and
   `case <-done`. Their send branch is `case out <- ...`.
-- A closed input gives `!ok`. `generator` only sends, so it checks
-  `done` there. The final collector uses `range`.
+- Each stage checks `done` cleanly. `Pipeline` drains `evensCh` with
+  `for n := range evensCh` until upstream closes.
 - Each stage closes its `out` on every exit path. Downstream loops end.
   `Pipeline` can finish its final `for n := range evensCh` loop.
 - The caller calls `close(done)` once. In `main`, use
@@ -272,28 +271,25 @@ func keepEven(done <-chan struct{}, in <-chan int) <-chan int {
 	return out
 }
 
-// drain reads every remaining item from in until in is exhausted - a
-// "don't leave the upstream sender blocked" cleanup pattern.
+// drain reads every remaining item from in so upstream senders can exit
+// instead of blocking forever.
 func drain(in <-chan int) {
 	for range in {
-		SimulateWork()
 	}
 }
 ```
 
-`generator` and `Pipeline` do not change. `generator` has no `in`
-channel. Its input is the `nums` slice.
+`generator` and `Pipeline` do not change. `generator` reads from
+`nums` rather than an input channel.
 
 The tradeoff:
 
 - Approach 1 is smaller and reacts faster.
-- It expects every upstream stage to watch the same `done`. That is true
-  here.
-- If a producer does not watch `done`, stopping a send can leave that
+- It expects every upstream stage to watch the same `done`. All stages
+  here follow that rule.
+- If a producer does not watch `done`, stopping early can leave that
   producer blocked forever.
-- Draining lets the producer finish.
-- Draining also does `SimulateWork()` for every remaining item. A stage
-  can run much longer when input is large.
+- Draining lets the producer finish without doing extra work.
 
 Both approaches pass here. Every stage watches `done` on its sends. Use
 Approach 1 when you trust all stages and want simple shutdown. Drain when

@@ -181,7 +181,7 @@ export default defineViz({
   schema: 3,
   exercise: "11-worker-pool",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:be8fe46d", goal: "fnv1a:be8fe46d" },
+  diagrams: { today: "fnv1a:95389c2b", goal: "fnv1a:95389c2b" },
   constants: K,
   scenes: [
     {

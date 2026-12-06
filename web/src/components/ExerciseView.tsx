@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { loadExercise, type Exercise, type ExerciseSummary } from "../data.ts";
+import type { ExerciseScope } from "../recommended.ts";
 import type { Status } from "../storage.ts";
 import { useVizSpec } from "../viz/useVizSpec.ts";
 import { CodePane, type OpenFile } from "./CodePane.tsx";
@@ -11,11 +12,13 @@ import { paneFraction, Splitter } from "./Splitter.tsx";
 interface Props {
   summary: ExerciseSummary;
   tab: "problem" | "solution";
+  scope: ExerciseScope;
+  onScopeChange: (scope: ExerciseScope) => void;
   status: Status | null;
   onStatus: (status: Status | null) => void;
 }
 
-export function ExerciseView({ summary, tab, status, onStatus }: Props) {
+export function ExerciseView({ summary, tab, scope, onScopeChange, status, onStatus }: Props) {
   const [exercise, setExercise] = useState<Exercise | null>(null);
   const [error, setError] = useState<string | null>(null);
   const viz = useVizSpec(summary.id);
@@ -49,12 +52,23 @@ export function ExerciseView({ summary, tab, status, onStatus }: Props) {
         summary={summary}
         exercise={exercise}
         tab={tab}
+        scope={scope}
+        onScopeChange={onScopeChange}
         status={status}
         spec={viz.spec}
         onOpenFile={(name) => openFile.current(name)}
       />
       <Splitter axis="x" target={workspaceRef} cssVar="--doc-frac" prefKey="doc-frac" />
-      <CodePane summary={summary} exercise={exercise} status={status} spec={viz.spec} onStatus={onStatus} openFile={openFile} />
+      <CodePane
+        summary={summary}
+        exercise={exercise}
+        scope={scope}
+        onScopeChange={onScopeChange}
+        status={status}
+        spec={viz.spec}
+        onStatus={onStatus}
+        openFile={openFile}
+      />
     </div>
   );
 }

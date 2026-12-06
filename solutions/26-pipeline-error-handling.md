@@ -1,4 +1,4 @@
-# Pipeline Errors: Return Results Instead of Stopping - Suggested Solutions
+# Pipeline Error Handling: Result Values Instead of Aborting — Suggested Solutions
 
 > **Spoiler warning.** This file has the full solution for `26-pipeline-error-handling/`. Try the exercise first. Come back if you are stuck or want to compare approaches.
 
@@ -19,7 +19,7 @@ func ProcessReadings(done <-chan struct{}, readings []string) []Result
 
 `parse` must convert every reading to an int. It must emit one `Result` per reading, even when that reading fails.
 
-`reciprocal` must pass through a `Result` that already has an error. Otherwise, it checks `Value != 0`. If the value is zero, it sets `Err` to `ErrDivideByZero`.
+`reciprocal` must pass through a `Result` that already has an error. Otherwise, it checks `Value != 0`. If the value is zero, it sets `Err` to `ErrDivideByZero`. Note that it validates `Value != 0` rather than computing `1 / Value`, because `Value` is an `int`.
 
 Both stages must keep processing after a bad item. `ProcessReadings` must return one `Result` for each input, in input order.
 
@@ -27,7 +27,7 @@ Both stages must keep processing after a bad item. `ProcessReadings` must return
 
 Both stages `return` as soon as they find a bad reading. That closes the output channel. They should report the error on one `Result` and continue instead:
 
-```go {8}
+```go {9}
 func parse(done <-chan struct{}, readings []string) <-chan Result {
 	out := make(chan Result)
 	go func() {
@@ -35,7 +35,8 @@ func parse(done <-chan struct{}, readings []string) <-chan Result {
 		for _, reading := range readings {
 			n, err := strconv.Atoi(reading)
 			if err != nil {
-				return // BUG: abort the whole batch
+				// BUG: stop instead of reporting this reading.
+				return
 			}
 			select {
 			case <-done:
@@ -50,22 +51,22 @@ func parse(done <-chan struct{}, readings []string) <-chan Result {
 
 `reciprocal` also returns when it sees `res.Value == 0`. Neither stage sets the `Err` field. A bad reading is not reported. Every later reading disappears.
 
-Verified with the `go1.25.6` toolchain from the repo's `go.mod`. Set `GOROOT` to that toolchain. `go test -v ./...` fails four per-item error tests against the naive `main.go`.
+Running `go test` against the starter `main.go` fails all four per-item error tests:
 
 The two `done`-cancellation tests still pass: `TestPipelineStopsPromptlyOnDone` and `TestPipelineNoGoroutineLeakRace`. The bug only affects bad items. The `select` send guard, `select { case <-done: ...; case out <- res: }`, is already correct for good items.
 
 ```
 === RUN   TestAllReadingsProduceResults
-    check_test.go:60: ProcessReadings(8 readings) returned 1 results, want 8 - looks like the pipeline aborted early instead of reporting each bad reading and continuing
+    check_test.go:53: ProcessReadings(8 readings) returned 1 results, want 8 - looks like the pipeline aborted early instead of reporting each bad reading and continuing
 --- FAIL: TestAllReadingsProduceResults (0.00s)
 === RUN   TestGoodReadingsSucceed
-    check_test.go:77: no result for reading 2 ("5"): pipeline aborted early instead of reporting the error and continuing
+    check_test.go:68: no result for reading 2 ("5"): pipeline aborted early instead of reporting the error and continuing
 --- FAIL: TestGoodReadingsSucceed (0.00s)
 === RUN   TestBadReadingsCarryErrors
-    check_test.go:101: no result for reading 1 ("abc"): pipeline aborted early instead of reporting the error and continuing
+    check_test.go:91: no result for reading 1 ("abc"): pipeline aborted early instead of reporting the error and continuing
 --- FAIL: TestBadReadingsCarryErrors (0.00s)
 === RUN   TestProcessingContinuesPastBadReadings
-    check_test.go:145: no result for reading 2 ("5"), which comes after a bad reading: the pipeline stopped processing instead of continuing past the error
+    check_test.go:131: no result for reading 2 ("5"), which comes after a bad reading: the pipeline stopped processing instead of continuing past the error
 --- FAIL: TestProcessingContinuesPastBadReadings (0.00s)
 === RUN   TestPipelineStopsPromptlyOnDone
 --- PASS: TestPipelineStopsPromptlyOnDone (0.02s)
@@ -76,9 +77,7 @@ FAIL
 
 `TestBadReadingsCarryErrors` loops over the `parseErrIndex` and `divZeroIndex` maps. Go map order changes between runs. The first reported index can therefore change. The outcome and message format stay the same.
 
-`check_test.go` includes `TestProcessingContinuesPastBadReadings`. That test checks the main fix.
-
-The input is `readings := []string{"10", "abc", "5", "0", "-3", "xyz", "0", "7"}`. The `readings` slice has eight values. `parse` converts `"10"`, then hits `"abc"` at index 1 and stops. `reciprocal` never sees indices 2 through 7. `go run .` prints `got 1 results for 8 readings`.
+The input is `readings := []string{"10", "abc", "5", "0", "-3", "xyz", "0", "7"}`. `parse` converts `"10"`, then hits `"abc"` at index 1 and stops. `reciprocal` never sees indices 2 through 7. Running the starter program prints `got 1 results for 8 readings`.
 
 ## Approach: emit a `Result` for every item, keep the loop running
 
@@ -191,18 +190,10 @@ Design notes:
 - **Check `res.Err == nil && res.Value == 0`.** A parse failure also leaves `Value == 0`. Check `res.Value == 0` only when `Err` is `nil`. Checking only `Value` would replace the parse error with `ErrDivideByZero`.
 - **A parse failure uses `0` as its default.** It must keep its real error.
 - **Use the local `res` copy.** Change that copy and send it again. This keeps one send path instead of two almost identical branches.
-- **Fix both stages.** The supplied input makes `parse` stop before `reciprocal` reaches a zero value. Fixing only `parse` still produces one result. Both stages need the same change.
+- **Fix both stages.** Fixing only `parse` turns `"abc"` at index 1 into `Result{Value: 0, Err: ...}`. Unfixed `reciprocal` sees `Value == 0` and still stops after index 0. Both stages need the same change.
 - **Wrap errors with `%w`.** A caller can then use `errors.Is` or `errors.As` to find the original `*strconv.NumError`. The exercise only checks `Err != nil`.
 - **Do not use `panic` or `log.Fatal` for one bad item.** Send a failed `Result` and continue.
-- **Keep the pipeline shape.** It already has one goroutine per stage and an unbuffered channel. Both stages honor `done` on receive and send. The bug is how they treat a bad item, not the concurrency setup.
-
-**Verified:** The naive `main.go` passes `go build .`, `go vet .`, and `gofmt -l .`.
-The fix passes `go build ./...`, `go vet ./...`, and `go test -race -count=5 ./...`.
-All six tests passed every time.
-
-The cancellation tests block both stages while sending. No receiver drains the output before `done` closes. Removing `case <-done:` would hang or run the whole batch. A timeout makes that failure return instead of hanging forever.
-
-The naive version still builds. It passes `go vet` and `gofmt`. It fails only the four error tests. The exercise must compile before a learner starts.
+- **Keep the pipeline shape.** Both channels stay unbuffered. `parse` checks `done` on send and closes its output when `done` closes, so `reciprocal`'s `range in` loop exits cleanly too. All six tests pass under `go test -race`.
 
 ## Key takeaways
 

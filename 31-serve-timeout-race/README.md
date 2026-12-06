@@ -1,47 +1,46 @@
 # Serve Timeout Race: First-Wins Response Under a Deadline
 
-`Serve` is a small stand-in for the server side of an RPC framework. It
-gets a `ctx` with the caller's deadline and a `handler` that does the
-work. It must return by the deadline, whatever the handler does.
+`Serve` in [main.go](./main.go) acts as a server wrapper around a
+synchronous `handler` (`func() (string, error)`). `handler` accepts no
+`ctx`, just like legacy or CPU-bound code, so `Serve` cannot interrupt
+it once started.
 
-The handler signature is `func() (string, error)`. It takes no `ctx`.
-This is deliberate. It stands for old or synchronous logic that cannot
-notice cancellation. A plain `time.Sleep` or tight CPU loop behaves the
-same way.
-
-`Serve` cannot stop the handler early. It can stop waiting after the
-deadline. It then returns a timeout error instead of the later result.
+`Serve` can still stop waiting when `ctx` ends and return `ctx.Err()`
+instead of stalling until the handler finishes:
 
 ```
-today (broken):                        goal:
-Serve(ctx, handler)                    Serve(ctx, handler)
-      │                                      │
-      ▼                                      ├──▶ handler runs on its own,
-  handler() blocks Serve                     │    unattended
-  however long it takes                      ▼
-      │                                 whichever lands first wins:
-      ▼                                  handler finishes → return its (value, err)
-  return whatever handler                ctx's deadline passes → return ctx.Err()
-  returns - ctx never read
-                                        the loser keeps running to completion
-                                        with nobody left listening
+today (broken):                   goal:
+Serve(ctx, handler)               Serve(ctx, handler)
+  │                                 ├──▶ handler() runs alone
+  ▼                                 ▼
+handler() blocks Serve            first event wins:
+  │                                 ctx already done ─▶ ctx.Err()
+  ▼                                 handler first    ─▶ value, err
+ignores ctx completely              deadline first   ─▶ ctx.Err()
+                                    (loser exits unattended)
 ```
 
 ## Your task
 
-Fix `Serve`. If the handler has not finished by the deadline, return
-`ctx.Err()`. Do not wait longer. If the handler finishes first, return
-its real result. Keep the signature exactly the same:
+Fix `Serve` in [main.go](./main.go) so all tests in
+[check_test.go](./check_test.go) pass (`mockhandler.go` is
+[mockhandler.go](./mockhandler.go)):
 
 ```go
 func Serve(ctx context.Context, handler func() (string, error)) (string, error)
 ```
 
-## Test your solution
+- If `ctx` is already done at entry, return `"", ctx.Err()` right away.
+  Do not race an already-cancelled `ctx` against an instant handler
+  (`TestServeAlreadyExpiredContextWinsEvenWhenHandlerIsInstant`).
+- If `handler` finishes before `ctx`, return its `(value, error)`.
+- If `ctx` ends first, return `"", ctx.Err()` immediately.
+- Never leak the background handler goroutine if `ctx` wins (`synctest`
+  fails if a send blocks forever with no receiver).
 
-The tests must pass:
+## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```

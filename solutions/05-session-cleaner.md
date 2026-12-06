@@ -203,20 +203,20 @@ func main() {
 - It frees memory even if nobody calls `GetSessionData`.
 - One mutex, `m.mu`, protects every use of `m.sessions`. It also protects
   `expire`. A timer cannot race with `Create`, `Update`, or `Get`.
-- Keep the same `*time.Timer` and call `session.timer.Reset(...)` on
-  update. A new timer leaves the old one running. The old callback sees
-  `time.Since(...) < sessionTTL`, so it does nothing. Nothing then checks
-  the new deadline. Every test can still pass while the leak returns.
-- The timer fires at `lastUpdated + 5s`. That is always within `[5s, 7s]`.
-- The `AfterFunc` callback goroutine is short-lived. It does not leave a
-  goroutine blocked in the `synctest` bubble.
-**Verified:** in a scratch directory, not the live `05-session-cleaner/`.
-`go vet ./...` is clean. `go test -race ./...` and
-`go test -race -count=3 ./...` pass all four tests:
+- Reuse the same `*time.Timer` with `session.timer.Reset(...)` on update.
+  Creating a new timer without calling `Stop()` on the old one leaves an
+  extra timer running. Resetting keeps one active timer per session.
+- The timer fires at `lastUpdated + 5s`, which is within `[5s, 7s]`.
+- `GetSessionData` reads `Data` without calling `Reset`. That satisfies
+  `TestSessionManagersCleanerAfterUpdate`.
+- Each `time.AfterFunc` callback only spawns a short-lived goroutine when
+  it fires, so nothing stays blocked in `synctest`.
+
+All four tests pass under `go test -race`. They are
 `TestSessionManagersCreationAndUpdate`, `TestSessionManagersCleaner`,
 `TestSessionManagersCleanerAfterUpdate`, and
-`TestSessionManagerConcurrentAccess`. The last test uses 20 sessions, 3
-goroutines, and 2000 iterations.
+`TestSessionManagerConcurrentAccess`. The stress test creates 20 initial
+sessions plus 40,000 in `CreateSession` loops.
 
 ## Approach 2: `time.Ticker`-driven background sweeper
 
@@ -224,7 +224,7 @@ This is the common textbook design. Start one goroutine in
 `NewSessionManager`. It wakes on a ticker every few seconds. It takes the
 lock and removes old sessions:
 
-```go {8,9,25,44,47}
+```go {4-9,22,42,45}
 const sessionTTL = 5 * time.Second
 const cleanupInterval = 2 * time.Second
 
@@ -279,41 +279,35 @@ func (m *SessionManager) Close() {
 This uses one goroutine per manager and a 2 second sweep. It is simpler
 than many timers. `Close` can stop the sweeper and wait for it to exit.
 
-The real tradeoff is timer count versus cleanup delay. Approach 1 has one
-live `*time.Timer` per session. N sessions means N timers. Many sessions
-can expire together and contend for one mutex. The stress test has 20
-sessions, so it keeps 20 timers even across 2000 updates per session.
+The real tradeoff is timer count versus cleanup delay. Approach 1 keeps
+one live `*time.Timer` per active session. The stress test creates 20
+initial sessions plus 40,000 more in `CreateSession` loops. Up to
+40,020 timers can exist at once.
 
-Approach 2 has one goroutine and one ticker. It can keep a stale session
-for up to `cleanupInterval` beyond the TTL, here 2s. It fits very high
-session counts when the API can call `Close`.
+Approach 2 uses one goroutine and one ticker. It can keep a stale
+session for up to `cleanupInterval` (2s) past TTL. It fits large session
+counts when callers can stop the manager with `Close`.
 
-This design does not fit the committed tests. They have no `Close` call.
-The sweeper still runs when a fake-clock test returns. `synctest` then
-panics.
+Approach 2 does not fit the committed tests because they never call
+`Close`. The ticker goroutine keeps running when `synctest` returns,
+which panics.
 
 `check_test.go` has this comment inside `TestSessionManagersCleaner`:
-`// Note that the cleaner is only running every 5s`.
-`git show HEAD:05-session-cleaner/check_test.go` shows the comment is
-older than the `synctest` change. It was written for real `time.Sleep`
-calls and a ticker sweeper. It is not a current test rule. Both one-shot
-timers fit the current tests. The ticker needs a stop call that the tests
-do not have.
+`// The cleaner runs every 5s.`
+That comment dates from before the `synctest` conversion and a ticker
+design. One-shot timers pass the current suite cleanly because no test
+calls `Close`.
 
 ## Key takeaways
 
-- Do not remove sessions only on read. A cleaner can check `lastUpdated`
-  inside `GetSessionData`. A simple test passes if it reads again. But a
-  session nobody reads stays in memory. This defeats the exercise.
-- Every path that uses `sessions` needs the same lock. This includes
-  `CreateSession`, `GetSessionData`, `UpdateSessionData`, and cleanup.
-  Use `sync.Mutex` or `sync.RWMutex`. A cleaner without the lock adds
-  another unsafe writer.
-- Reuse one `*time.Timer` with `Reset`. Do not replace it. A new timer
-  leaves the old one running. Its renewal guard does nothing, and cleanup
-  silently stops working.
-- `testing/synctest` panics if a goroutine remains after the test. A
-  `time.Ticker` loop with no stop causes
+- Do not remove sessions only on read. A lazy check in `GetSessionData`
+  fails whenever nobody reads old keys again.
+- Protect every map access (`CreateSession`, `GetSessionData`,
+  `UpdateSessionData`, and cleanup) with one mutex.
+- Reuse a session's `*time.Timer` with `Reset` on update. Creating a new
+  timer without stopping the old one leaks timers.
+- `testing/synctest` panics if any goroutine remains blocked after a test
+  returns:
   `deadlock: main bubble goroutine has exited but blocked goroutines remain`.
-  Use short-lived timers such as `time.AfterFunc`. A persistent worker
-  needs an API stop call, and every test must call it.
+  Use one-shot `time.AfterFunc` timers unless the API provides and calls
+  `Close`.

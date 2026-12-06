@@ -1,33 +1,36 @@
 # Context Cancellation & Propagation: A Request Chain That Ignores Its Deadline
 
-`HandleRequest` calls `CallLayerA`, `CallLayerB`, and `CallLayerC` in
-order. See `mocklayers.go`. Each layer takes about 300 ms. Each layer
-watches the context it receives.
+`HandleRequest` in [main.go](./main.go) calls `CallLayerA`,
+`CallLayerB`, and `CallLayerC` in order. Each layer in
+[mocklayers.go](./mocklayers.go) takes 300 ms. It checks its context
+and returns `ctx.Err()` if canceled.
 
-It returns early with `ctx.Err()` when that context ends.
-
-The current code ignores `ctx`. It gives each layer a new background
-context. A timeout or cancellation never reaches the layers. Each
-layer always runs for 300 ms.
+The current code ignores `ctx`. It passes `context.Background()` to
+every layer, so a caller timeout or cancel never reaches them:
 
 ```
-today (broken):                      goal (fixed):
-layers get Background(), 200ms       layers get ctx, 200ms deadline
-deadline ignored                     reaches every layer call
-  │                                    │
-  ├─ A: full 300ms                     ├─ A: ctx.Done() fires at 200ms
-  ├─ B: full 300ms                     ├─ B: skipped, chain stopped
-  └─ C: full 300ms                     └─ C: skipped, chain stopped
-  ▼                                    ▼
-900ms, "ABC", no error               ~200ms, returns DeadlineExceeded
-                                      (a 350ms cancel mid-B gives
-                                      Canceled instead, C still skipped)
+today (broken):                   goal (fixed):
+layers get Background()           layers get caller's ctx (200ms)
+  ├─ A: full 300ms                  ├─ A: ctx.Done() at 200ms
+  ├─ B: full 300ms                  ├─ B: skipped
+  └─ C: full 300ms                  └─ C: skipped
+  ▼                                 ▼
+900ms, "ABC", no error            ~200ms, DeadlineExceeded
+                                  (cancel at 350ms mid-B gives
+                                   Canceled, C skipped)
 ```
 
-Pass `ctx` into each layer. Do not use `context.Background()`. Then a
-cancel or deadline can stop the chain early.
+## Your task
 
-The function signature must stay exactly the same:
+Update `HandleRequest` in [main.go](./main.go) to pass all tests in
+[check_test.go](./check_test.go):
+
+- Pass the caller's `ctx` to `CallLayerA`, `CallLayerB`, and
+  `CallLayerC` instead of `context.Background()`.
+- Keep the three layer calls sequential. `TestHandleRequestCancelledMidway`
+  cancels during layer B at 350ms and expects layer B to catch it.
+
+Keep this signature:
 
 ```go
 func HandleRequest(ctx context.Context) (string, error)
@@ -35,9 +38,7 @@ func HandleRequest(ctx context.Context) (string, error)
 
 ## Test your solution
 
-Pass these tests:
-
 ```
 go test
-go test --race
+go test -race
 ```

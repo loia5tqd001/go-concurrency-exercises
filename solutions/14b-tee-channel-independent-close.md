@@ -1,4 +1,4 @@
-# Tee Channel, Independent Closing: Racing a Fast Consumer Past a Silent One — Suggested Solution
+# Tee Channel, Independent Closing: Racing a Fast Consumer Past a Silent One — Suggested Solutions
 
 > **Spoiler warning.** This file contains a full worked solution for `14b-tee-channel-independent-close/`. Try solving it yourself first. Come back if you are stuck or want to compare approaches.
 
@@ -48,10 +48,9 @@ func Tee(done <-chan struct{}, in <-chan int) (<-chan int, <-chan int) {
 ```
 
 For each value, an inner `select` races both sends. It sets each local
-channel variable to nil after that output receives the value. A nil
-channel is never selected. One output does not have to finish before the
-other. `done` is checked while reading and sending. Do not change this
-part.
+channel to nil once delivered, so neither output blocks the other on a
+single item. That inner `select` already works. What fails here is
+lockstep across values and closing.
 
 The close waits for the slowest consumer. One goroutine holds value N
 until `out1Ch` and `out2Ch` both become nil. It then reads value N+1. It
@@ -68,71 +67,39 @@ tests both directions, so a special case for index 0 cannot pass.
 
 ## Why the given starting code isn't enough
 
-Verified in a scratch copy. `TestTeeDuplicatesToBothConsumers(ReversedRoles)`,
+`TestTeeDuplicatesToBothConsumers` (and `ReversedRoles`),
 `TestTeeDeliversToOneOutputWithoutWaitingOnTheOther`, and
-`TestTeeStopsOnDone(Race)` pass. The code meets 14's rules. The inner
-`select` races both sends.
+`TestTeeStopsOnDone` (and `Race`) pass. The inner `select` handles
+single-value delivery.
 
-`TestTeeClosesEachOutputAsSoonAsItIsFullyDelivered` fails. The design
-causes this, not a small close-code bug:
+`TestTeeClosesEachOutputAsSoonAsItIsFullyDelivered` fails because the
+single-goroutine loop blocks waiting to finish value 0 on the slow
+channel:
 
 ```
 --- FAIL: TestTeeClosesEachOutputAsSoonAsItIsFullyDelivered (0.00s)
     --- FAIL: TestTeeClosesEachOutputAsSoonAsItIsFullyDelivered/out1_is_the_fast_one (0.00s)
-        check_test.go:314: no value received within 20ms - is delivery to this output waiting on some other output being read first?
+        check_test.go:228: no value received within 20ms - is delivery to this output waiting on some other output being read first?
     --- FAIL: TestTeeClosesEachOutputAsSoonAsItIsFullyDelivered/out2_is_the_fast_one (0.00s)
-        check_test.go:314: no value received within 20ms - is delivery to this output waiting on some other output being read first?
+        check_test.go:228: no value received within 20ms - is delivery to this output waiting on some other output being read first?
 ```
 
-The second `receiveWithTimeout` on the fast output times out. The
-goroutine is still sending value 0 to the slow side. It has not read
-value 1.
+The second call to `receiveWithTimeout` on the fast output times out.
+The goroutine is still trying to send value 0 to the slow side. So it
+has never read value 1 from `in`.
 
-One goroutine cannot let one output move far ahead when it holds each
-value for both outputs. Changing the close code will not fix that design.
-
-`StartSensor` checks `done`, which the test closes with `defer`.
-`receiveWithTimeout` uses `t.Fatalf` only for this subtest. It runs under
-`synctest`.
-`TestTeeStopsOnDone` and `TestTeeStopsOnDoneRace` still pass.
-
-The fix must remove this single-goroutine model. Let each output deliver
-independently.
+`StartSensor` checks `done`, which each test closes with `defer`. Both
+`TestTeeDeliversToOneOutputWithoutWaitingOnTheOther` and
+`TestTeeClosesEachOutputAsSoonAsItIsFullyDelivered` use
+`receiveWithTimeout` under `synctest`. The fix must decouple per-output
+delivery so each output advances and closes independently.
 
 ## The fix: per-output completion tracking, independent closers
 
-```go {39,48,61,62}
+```go {36,48,75-76,85-86}
 package main
 
-import (
-	"fmt"
-	"sync"
-)
-
-// orDone adapts a channel so ranging over it also stops when done
-// fires, not just when the channel closes.
-func orDone[T any](done <-chan struct{}, c <-chan T) <-chan T {
-	out := make(chan T)
-	go func() {
-		defer close(out)
-		for {
-			select {
-			case <-done:
-				return
-			case value, ok := <-c:
-				if !ok {
-					return
-				}
-				select {
-				case out <- value:
-				case <-done:
-					return
-				}
-			}
-		}
-	}()
-	return out
-}
+import "sync"
 
 type outputQueue struct {
 	mu     sync.Mutex
@@ -240,10 +207,8 @@ A silent consumer can grow its queue without limit. The test stream is
 bounded, so that is fine here. A production stream would need an item
 limit or backpressure.
 
-**Verified:** in a scratch copy, the scaffold fails
-`TestTeeClosesEachOutputAsSoonAsItIsFullyDelivered`. This FIFO version
-passes all six tests under `go test -race -count=20 ./...`.
-`go vet ./...` is clean.
+All six tests pass under `go test -race` without deadlocking or blocking
+fast outputs behind silent consumers.
 
 ## Key takeaways
 
@@ -252,4 +217,3 @@ passes all six tests under `go test -race -count=20 ./...`.
 - Use a FIFO and forwarder per output when order and independent progress
   both matter.
 - Check `done` in delivery. Close every queue during cleanup.
-- A timed test does not prove order if scheduling controls it.

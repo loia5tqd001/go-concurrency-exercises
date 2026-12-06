@@ -1,4 +1,4 @@
-# Safe Pool Shutdown: Close a Multi-Producer Queue Without Panics — Suggested Solution
+# Safe Pool Shutdown: Closing a Multi-Producer Job Queue Without Panicking — Suggested Solutions
 
 > **Spoiler warning.** Try the exercise first. Come back if you are stuck.
 
@@ -17,7 +17,7 @@ func (p *Pool) Close() {
 }
 ```
 
-**Verified**: this fails every run. It does not need `-race`.
+This fails every run, even without `-race`.
 `TestSubmitAfterCloseIsRejectedNotPanicked` submits a few jobs. It
 calls `Close` and **waits for it to return**. Then it runs many
 `Submit` calls on the closed channel:
@@ -72,13 +72,11 @@ func (p *Pool) worker() {
 ```
 
 ```
-Submit A: RLock ──▶ !closed ──▶ wg.Add(1) ──▶ jobs<-job ──▶ RUnlock
-Submit B: RLock ──▶ !closed ──▶ wg.Add(1) ──▶ jobs<-job ──▶ RUnlock   (both hold RLock concurrently — fine)
-Close:              Lock() ◀── blocks until EVERY RLock above is released
-                       │
-                    closed = true, Unlock
-                       │
-                 wg.Wait() ──▶ close(p.jobs)   ← only now, guaranteed no Submit still sending
+Submit A: RLock ─▶ !closed ─▶ wg.Add(1) ─▶ jobs<-job ─▶ RUnlock
+Submit B: RLock ─▶ !closed ─▶ wg.Add(1) ─▶ jobs<-job ─▶ RUnlock
+Close:    Lock() ◀── waits for RLocks ─▶ closed = true, Unlock
+             │
+          wg.Wait() ─▶ close(p.jobs)   (no active Submit left)
 ```
 
 - **Read lock:** `Submit` holds a read lock for its whole body,
@@ -104,8 +102,9 @@ Close:              Lock() ◀── blocks until EVERY RLock above is released
   after it finishes. Without that call in `worker`, the fix blocks in `Close`
   forever.
 
-**Verified** repeatedly: `go test -count=20 .` and
-`go test -race -count=20 .` both passed 20 of 20 runs.
+- **Single-call `Close()`:** This version assumes `Close` runs once. Wrap
+  it in `sync.Once` to support repeated calls. All three tests pass under
+  `go test -race`.
 
 ## The `recover`-in-`Submit` trap
 
@@ -125,12 +124,10 @@ func (p *Pool) Submit(job func()) (accepted bool) {
 ```
 
 ```
-wg.Add(1) ──▶ jobs<-job ──▶ PANIC ──▶ recover() swallows it, accepted=false
-     │                                              │
- counter incremented                    no matching Done() — job never
-                                         reached a worker
-                                              │
-                              Close's wg.Wait() hangs forever
+wg.Add(1) ─▶ jobs<-job ─▶ PANIC ─▶ recover(), accepted = false
+     │                                  (no matching Done())
+     ▼
+Close's wg.Wait() hangs forever
 ```
 
 This stops the panic from leaving `Submit`. But `wg.Add(1)` already ran
@@ -146,8 +143,8 @@ send.
 ## A related trap, seen in a real-world version of this pattern
 
 This exercise is modeled on a production `sync.RWMutex`-guarded worker
-pool. Its non-blocking `Offer` variant has a real ordering bug. The
-bug is easy to add when `Submit` becomes non-blocking.
+pool. Suppose you add a non-blocking `Offer` variant that drops jobs
+when full. Watch out for an ordering bug:
 
 ```go {2,3}
 select {

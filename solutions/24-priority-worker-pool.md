@@ -1,4 +1,4 @@
-# Priority Worker Pool: Urgent Jobs Should Not Wait Behind a Backlog - Suggested Solutions
+# Priority Worker Pool: Urgent Jobs Shouldn't Wait Behind a Backlog — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `24-priority-worker-pool/`. Try the exercise first. Come back if you are stuck or want to compare approaches.
 
@@ -39,11 +39,11 @@ func (s *Scheduler) Submit(job Job) {
 
 A priority-10 job can arrive while five priority-1 jobs wait in the channel. It still waits behind all five. The channel cannot reorder jobs already inside it.
 
-Verified: the naive `main.go` fails `TestSchedulerPrioritizesUrgentJobs`:
+The naive `main.go` fails `TestSchedulerPrioritizesUrgentJobs`:
 
 ```
 --- FAIL: TestSchedulerPrioritizesUrgentJobs (0.15s)
-    check_test.go:119: job 7 (priority 10) completed at position 6 in [1 2 3 4 5 6 7]; want it within the first two completions, i.e. right after whatever was already running - not stuck behind the low-priority backlog (jobs 2-6)
+    check_test.go:96: job 7 (priority 10) completed at position 6 in [1 2 3 4 5 6 7]; want it within the first two completions, i.e. right after whatever was already running - not stuck behind the low-priority backlog (jobs 2-6)
 FAIL
 ```
 
@@ -51,12 +51,11 @@ Job 7 has priority 10. It finishes last, as the FIFO channel requires. `TestSche
 
 ## A note on the test file: no `testing/synctest` here
 
-Many timing tests in this repo use `testing/synctest`. This test uses
-the real clock instead.
+Many timing tests in this repo use `testing/synctest`. This test uses the real clock instead.
 
 `24-priority-worker-pool/check_test.go` makes this choice on purpose. `NewScheduler` starts a `worker` that loops forever. It has no shutdown API. The naive worker uses `for job := range s.jobs`. A fixed worker uses an unbounded `for { ... }` loop.
 
-`synctest.Test` needs every reachable goroutine to block or exit. Only then can the fake clock prove the test is idle. A worker that never exits prevents that. `synctest` cannot work here.
+`synctest.Test` requires every goroutine in the bubble to exit before the test returns. A worker loop with no shutdown never exits, so `synctest` panics on teardown.
 
 `check_test.go` uses real-clock waits based on `jobLatency`. The value is `jobLatency = 20 * time.Millisecond`. Each read from `Completed()` uses `select` and a 2-second `time.After` safety net. A correct scheduler cannot deadlock because its worker always makes progress. The timeout only limits how long a broken solution can hang.
 
@@ -174,17 +173,16 @@ Design notes:
 - **`Less` handles the tie-break.** It compares `Priority` first, highest first for a max-heap. It compares `seq` next, lowest first. `Submit` assigns `nextSeq` under `mu`. Equal-priority jobs therefore leave the heap in submission order.
 - **`jobHeap.Pop()` and `Push()` work on the slice directly.** This is the `container/heap` contract. Callers use `heap.Push` and `heap.Pop`. They do not append or truncate the slice directly. The heap invariants stay intact.
 
-**Verified:** `gofmt -l` and `go vet ./...` are clean. `go test -race -count=10 ./...` passes repeatedly. The runs include `TestSchedulerRace`, which submits 50 jobs from 50 goroutines.
+All tests pass under `go test -race`, including `TestSchedulerRace`, which submits 50 jobs concurrently.
 
 ## Approach 2: One Channel per Priority Level
 
 This version suits a **small, fixed set of priority levels**. It uses one FIFO channel per level instead of one heap. The worker scans from the highest level to the lowest on every pick.
 
-```go {48,50,82}
+```go {47,49,81}
 package main
 
 import (
-	"fmt"
 	"time"
 )
 
@@ -274,12 +272,12 @@ func (s *Scheduler) Completed() <-chan int {
 
 Design notes and differences from Approach 1:
 
-- **This version finds the highest priority only within one scan.** It does not guarantee the highest priority currently queued. `tryPick` checks 31 channels without holding one lock across the scan. A high-priority job can arrive after its tier was checked. It waits for the next scan. Approach 1 holds `mu` through the whole pop, so its pick is atomic.
+- **This version finds the highest priority only within one scan.** It does not guarantee the highest priority currently queued. `tryPick` checks 32 channels without holding one lock across the scan. A high-priority job can arrive after its tier was checked. It waits for the next scan. Approach 1 holds `mu` through the whole pop, so its pick is atomic.
 - **Fixed tiers also mean a fixed priority range.** `Submit` clamps values outside `[0, numLevels-1]` to the nearest tier. `Priority: 32` and `Priority: 1000` both become the top tier. They then share FIFO order and lose their difference. This design fits known levels such as "low, normal, high, urgent." It does not fit open-ended priorities.
 - **The memory and blocking costs differ from Approach 1.** This version allocates `numLevels` channels with `levelBuf` capacity up front. That is about 130KB per `Scheduler`, even when no jobs are queued. A heap grows only with queued jobs. `Submit` can also block when one tier is full. The heap version uses `append` under a mutex and does not block.
 - **The `signal` channel is only a wake-up hint.** Its capacity is 1, and `Submit` uses a non-blocking `select` with `default`. Many submissions collapse into one wake-up. That is safe because the worker scans all tiers. It avoids a backlog of useless wake-ups.
 
-**Verified:** `gofmt -l` and `go vet ./...` are clean. `go test -race -count=10 ./...` passes repeatedly. The runs include `TestSchedulerRace` and `TestSchedulerPrioritizesUrgentJobs`.
+All tests pass under `go test -race`, including `TestSchedulerRace` and `TestSchedulerPrioritizesUrgentJobs`.
 
 ## Key takeaways
 
@@ -287,4 +285,4 @@ Design notes and differences from Approach 1:
 - `container/heap` needs `sort.Interface` and slice-based `Push` and `Pop` methods. Put the priority and FIFO tie-break in `Less`.
 - Use `sync.Cond` to wait for a condition guarded by a mutex. Recheck the condition in a loop after every wake-up.
 - Fixed priority tiers are simpler, but they have a weaker guarantee. They find the highest priority only within one non-atomic scan.
-- `synctest` needs every reachable goroutine to block or exit. A worker with no shutdown API never satisfies that. Use real-clock waits with wide timeouts.
+- `synctest` requires every bubble goroutine to exit before the test returns. A worker with no shutdown never exits, so use real-clock waits with wide timeouts.

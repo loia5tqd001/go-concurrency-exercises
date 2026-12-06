@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { SceneDef, VizSpec } from "./engine/model.ts";
 import { onDoorIntent } from "./doorIntent.ts";
+import { useReducedMotion } from "./useReducedMotion.ts";
 import { Icon } from "./view/icons.tsx";
 import { Player } from "./view/Player.tsx";
 
@@ -22,7 +23,10 @@ export function VizDoor({ spec, scenes, pre }: { spec: VizSpec; scenes: SceneDef
   // A console link always opens step 1. A new session remounts the player
   // when the asked scene is already open, so a second click restarts it.
   const [session, setSession] = useState(0);
+  const [todayEnded, setTodayEnded] = useState(false);
+  const reduce = useReducedMotion();
   const focusOnOpen = useRef(false);
+  const doorRef = useRef<HTMLDivElement>(null);
   const chipRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useLayoutEffect(() => {
@@ -41,31 +45,54 @@ export function VizDoor({ spec, scenes, pre }: { spec: VizSpec; scenes: SceneDef
   // views; the Diagram chip has none (decision 56). Exactly one radio is
   // checked, and Diagram is checked in Diagram view (decision 52).
   const items = useMemo(
-    () => [{ id: "", label: "Diagram" }, ...scenes.map((candidate) => ({ id: candidate.id, label: candidate.chip }))],
+    () => [
+      { id: "", label: "Diagram", tier: undefined },
+      ...scenes.map((candidate) => ({ id: candidate.id, label: candidate.chip, tier: candidate.tier })),
+    ],
     [scenes],
   );
+
+  useEffect(() => {
+    if (scene?.tier !== "today") setTodayEnded(false);
+  }, [scene?.tier, open, session]);
 
   // The console (in CodePane) is a sibling of this door. A link announces one
   // intent; this door answers only when it draws that exercise and scene.
   useEffect(
     () =>
       onDoorIntent(spec.exercise, (intent) => {
-        if (!scenes.some((candidate) => candidate.id === intent.scene)) return;
+        const target = scenes.find((candidate) =>
+          intent.scene !== undefined ? candidate.id === intent.scene : candidate.tier === intent.tier,
+        );
+        if (target === undefined) return false;
         focusOnOpen.current = true;
-        setOpen(intent.scene);
+        setOpen(target.id);
         setSession((value) => value + 1);
+        return true;
       }),
     [spec.exercise, scenes],
   );
 
   // Focus follows the link into the figure, so a keyboard user can Tab on
-  // from the chip row. Chip clicks keep their own focus.
+  // from the chip row. Chip clicks keep their own focus. Scroll in rAF so
+  // any tab-switch scrollTo(0, 0) finishes before bringing the stage into view.
   useLayoutEffect(() => {
     if (!focusOnOpen.current || open === null) return;
     focusOnOpen.current = false;
     const position = items.findIndex((item) => item.id === open);
-    chipRefs.current[position]?.focus();
-  }, [open, session, items]);
+    chipRefs.current[position]?.focus({ preventScroll: true });
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        doorRef.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [open, session, items, reduce]);
 
   const showDiagram = (): void => {
     // Diagram stays mounted, so focus it rather than a scene chip that would
@@ -94,7 +121,7 @@ export function VizDoor({ spec, scenes, pre }: { spec: VizSpec; scenes: SceneDef
   };
 
   return (
-    <div className="viz-door">
+    <div className="viz-door" ref={doorRef}>
       {/* The bar is first in the DOM and first on screen, so the chip row is
           the top of the door in both views (decision 51). */}
       <div className="viz-door-bar">
@@ -105,6 +132,7 @@ export function VizDoor({ spec, scenes, pre }: { spec: VizSpec; scenes: SceneDef
         <div className="viz-chips-group" role="radiogroup" aria-label="Scene">
           {items.map((item, position) => {
             const on = item.id === (open ?? "");
+            const nextGoal = scene?.tier === "today" && todayEnded && item.tier === "goal";
             const tab = on;
             return (
               <button
@@ -116,7 +144,7 @@ export function VizDoor({ spec, scenes, pre }: { spec: VizSpec; scenes: SceneDef
                 role="radio"
                 aria-checked={on}
                 tabIndex={tab ? 0 : -1}
-                className={on ? "viz-chip is-on" : "viz-chip"}
+                className={on ? "viz-chip is-on" : nextGoal ? "viz-chip is-next" : "viz-chip"}
                 onClick={() => {
                   if (item.id === "") showDiagram();
                   else setOpen(item.id);
@@ -131,7 +159,14 @@ export function VizDoor({ spec, scenes, pre }: { spec: VizSpec; scenes: SceneDef
         </div>
       </div>
       {scene !== undefined && (
-        <Player key={`${scene.id}:${session}`} spec={spec} scenes={shown} hideChips autoplay />
+        <Player
+          key={`${scene.id}:${session}`}
+          spec={spec}
+          scenes={shown}
+          hideChips
+          autoplay
+          onAtEnd={scene.tier === "today" ? setTodayEnded : undefined}
+        />
       )}
     </div>
   );

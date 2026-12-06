@@ -2,55 +2,55 @@
 
 This is a small version of
 [`golang.org/x/sync/singleflight`](https://pkg.go.dev/golang.org/x/sync/singleflight)'s
-`Group`. N concurrent `Do` calls for the same key should share one call
-to the slow underlying `fn`. See `Call` in `mockbackend.go`. They should
-not each call it.
+`Group`. N concurrent `Do` calls for the same key share one `fn` call
+(implemented as `Call` in [mockbackend.go](./mockbackend.go)). Duplicates
+do not invoke `fn` again.
 
 ```
-today (broken):                     goal:
-3 concurrent Do("k", fn)            3 concurrent Do("k", fn)
+today (broken):                    goal:
+3 concurrent Do("k", fn)           3 concurrent Do("k", fn)
    │      │      │                    │      │      │
    ▼      ▼      ▼                    └──┬───┴──────┘
-  fn()   fn()   fn()  ← 3 calls          first one in becomes leader,
-                                         runs fn() ONCE
-                                                  │
-                                     other 2 wait, share its (v, err),
-                                     report shared = true
+  fn()   fn()   fn()  ← 3 calls     first caller runs fn() ONCE
+                                                 │
+                                    other 2 wait, share (v, err),
+                                    report shared = true
 ```
 
-Today, `Do` calls `fn` directly on the calling goroutine. So `shared` is
-always `false`. Nothing is shared.
+Today, `Do` in [main.go](./main.go) calls `fn` directly on the calling
+goroutine, so `shared` is always `false` and nothing is deduplicated.
 
-**This is not exercise 17 again.** The `Future` in
-[17](../17-future-promise) stores one result forever for one key. It is
-built once. This `Group` also uses keys. But it never caches. Once a
-call for `key` finishes, the group forgets it.
+**This is not exercise 17 again.** `Future` in [17](../17-future-promise)
+caches one result forever per key. This `Group` also uses keys, but it
+never caches. Once a call for `key` finishes, `Group` deletes the entry:
 
 ```
-no entry for "k" ──Do("k")──▶ entry created, leader runs fn ──fn returns──▶ entry deleted
-        ▲                                                                       │
-        └───────────────────── next Do("k") is a brand-new call ────────────────┘
+no "k" ─Do("k")─▶ insert entry, leader runs fn ─▶ delete entry
+  ▲                                                    │
+  └──────────── next Do("k") starts fresh ─────────────┘
 ```
 
-Only callers that overlap with an in-flight call share its result. They
-also share its **error**, not just success.
+Only callers that overlap with an in-flight call share its `(v, err)`
+result, including **errors**.
 
 ## Your task
 
-Fix `Group` so that:
+Fix `Group` in [main.go](./main.go) so all tests in
+[check_test.go](./check_test.go) pass:
 
+- The zero-value `var g Group` must work without a constructor.
 - `Do(key string, fn func() (int, error)) (v int, err error, shared bool)`
-  runs `fn`. It must allow at most one `fn` call in flight for each key.
-- A `Do` call that arrives while the same key is in flight waits. It
-  returns that result, including **error**, with `shared = true`. It
-  must not call `fn` again.
-- The call that ran `fn`, or found nothing to join, returns
-  `shared = false`.
-- Once a key's call finishes, forget the key. The next `Do(key, ...)`
-  starts a new call.
-- The code must be safe for any number of goroutines and distinct keys.
+  allows at most one active `fn` call per key.
+- Later callers arriving while the same key runs wait for that call and
+  return its `(v, err)` with `shared = true`.
+- The leader caller that ran `fn` returns `shared = false` (unlike
+  `x/sync/singleflight`, which returns `shared = true` for the leader
+  too when waiters joined).
+- Once the call finishes, forget `key` so the next `Do(key, ...)` starts
+  a fresh call.
+- Safe for concurrent calls across any number of goroutines and keys.
 
-Keep the signature the same:
+Keep the signature unchanged:
 
 ```go
 func (g *Group) Do(key string, fn func() (int, error)) (v int, err error, shared bool)
@@ -58,19 +58,16 @@ func (g *Group) Do(key string, fn func() (int, error)) (v int, err error, shared
 
 ## Why this pattern matters
 
-This pattern fixes a **cache stampede**, also called a **thundering
-herd**. A cache entry expires, and many requests miss at once. Without
-deduplication, they all hit the backend for the same data. `singleflight`
-makes one request do the work. The others share its result.
+This pattern prevents a **cache stampede** (or **thundering herd**)
+when a popular key expires and many callers miss at once. One request
+fetches the data while overlapping callers share its result.
 
-If you need this in production, use
-`golang.org/x/sync/singleflight`. It is hardened and recovers or
-re-panics for all waiters when `fn` panics. This exercise leaves that
-out to focus on the core lesson.
+For production code, use `golang.org/x/sync/singleflight`, which adds
+panic recovery across waiters.
 
 ## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```

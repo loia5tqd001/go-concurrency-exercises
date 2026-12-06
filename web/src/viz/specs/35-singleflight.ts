@@ -126,11 +126,11 @@ const SOLUTION_CODE = `
 @caller 	g.mu.Unlock()
 @caller
 @caller 	c.v, c.err = fn()
-@caller 	c.wg.Done()
 @caller
 @caller 	g.mu.Lock()
 @caller 	delete(g.m, key)
 @caller 	g.mu.Unlock()
+@caller 	c.wg.Done()
 @caller
 @caller 	return c.v, c.err, false
 @caller }`;
@@ -153,12 +153,12 @@ const admit: Program = function* ({ i, vars }) {
     yield work(K.latency.value, "fn()", { at: "c.v, c.err = fn()" });
     vars.callCount = (vars.callCount ?? 0) + 1;
     yield inc("Call", 1, { at: "c.v, c.err = fn()" });
-    yield done("callwg", { at: "c.wg.Done()" });
 
     yield lock("mu", { at: "g.mu.Lock()" });
     vars.entry = 0;
     yield set("entry", "gone", { at: "delete(g.m, key)" });
     yield unlock("mu", { at: "g.mu.Unlock()" });
+    yield done("callwg", { at: "c.wg.Done()" });
 
     vars.notShared = (vars.notShared ?? 0) + 1;
   } else {
@@ -188,12 +188,12 @@ const joinGoal: Program = function* ({ vars }) {
     vars.callCount = K.one.value;
     vars.notShared = K.one.value;
     yield inc("Call", 1);
-    yield done("wait");
 
     yield lock("gate");
     vars.entry = 0;
     yield set("entry", "gone");
     yield unlock("gate");
+    yield done("wait");
   } else {
     yield wait("wait");
     vars.sharedCount = (vars.sharedCount ?? 0) + 1;
@@ -221,12 +221,12 @@ const propagateError: Program = function* ({ i, vars }) {
     vars.callCount = (vars.callCount ?? 0) + 1;
     yield inc("Call", 1, { at: "c.v, c.err = fn()" });
     yield set("ErrUnavailable", "set", { at: "c.v, c.err = fn()" });
-    yield done("callwg", { at: "c.wg.Done()" });
 
     yield lock("mu", { at: "g.mu.Lock()" });
     vars.entry = 0;
     yield set("entry", "gone", { at: "delete(g.m, key)" });
     yield unlock("mu", { at: "g.mu.Unlock()" });
+    yield done("callwg", { at: "c.wg.Done()" });
   } else {
     yield wait("callwg", { at: "c.wg.Wait()" });
   }
@@ -239,7 +239,7 @@ export default defineViz({
   schema: 3,
   exercise: "35-singleflight",
   // The first fence draws Today and Goal together, so both pins use it.
-  diagrams: { today: "fnv1a:3bae1e08", goal: "fnv1a:3bae1e08" },
+  diagrams: { today: "fnv1a:e9abbbcf", goal: "fnv1a:e9abbbcf" },
   constants: K,
   scenes: [
     {
@@ -329,7 +329,7 @@ export default defineViz({
         stops: [
           { when: { op: "set", node: "entry" }, say: "The first caller inserts the in-flight call. It owns the single fn call and releases g.mu." },
           { when: { op: "block", g: "caller" }, say: "Duplicate callers find the entry. They block on c.wg instead of entering fn." },
-          { when: { op: "done", node: "callwg" }, say: "The leader publishes the result. It then deletes the entry before returning." },
+          { when: { op: "done", node: "callwg" }, say: "The leader deletes the key and releases c.wg. All joiners get the result." },
         ],
         tests: dedupeTests,
         clock: { unit: "ms" },
@@ -359,12 +359,12 @@ export default defineViz({
                 yield work(K.latency.value, "fn()", { at: "c.v, c.err = fn()" });
                 vars.callCount = (vars.callCount ?? 0) + 1;
                 yield inc("Call", 1, { at: "c.v, c.err = fn()" });
-                yield done("callwg", { at: "c.wg.Done()" });
 
                 yield lock("mu", { at: "g.mu.Lock()" });
                 vars.entry = 0;
                 yield set("entry", "gone", { at: "delete(g.m, key)" });
                 yield unlock("mu", { at: "g.mu.Unlock()" });
+                yield done("callwg", { at: "c.wg.Done()" });
 
                 vars.notShared = (vars.notShared ?? 0) + 1;
                 yield set("shared", "false", { at: "return c.v, c.err, false" });
@@ -377,7 +377,7 @@ export default defineViz({
           Call: fact({ label: "Call", pos: [2, 0], value: 0 }),
           shared: fact({ label: "shared", pos: [2, 1], value: "false", states: ["true", "false"] }),
         },
-        insight: `The code deletes the entry before return. Sharing lasts only while a call is in flight. The second Do is sequential, finds no entry, and starts a new ${K.latency.value} ms call.`,
+        insight: `The code deletes the entry before releasing waiters. Sharing lasts only while a call is in flight. The second Do is sequential, finds no entry, and starts a new ${K.latency.value} ms call.`,
         stops: [
           { when: { op: "set", node: "entry", nth: 2 }, say: "The first call finishes and deletes its entry. No result is cached." },
           { when: { op: "work", g: "caller" }, say: "The next Do starts as a new leader. Call runs again and shared is false again." },

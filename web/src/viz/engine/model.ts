@@ -23,12 +23,13 @@ export type Tier = "today" | "goal" | "inside";
 // What the end of a run looks like. The scheduler derives it; a scene
 // declares the one it expects, and viz-check compares them.
 //   ok        every started goroutine returned
-//   leak      main returned while some goroutine is still blocked
+//   parked    main returned while only resident goroutines remain blocked
+//   leak      main returned while a non-resident goroutine is still blocked
 //   deadlock  main is blocked and nothing can wake anything
 //   panic     a goroutine panicked (a send on a closed channel, ...)
 //   exit      the process ended through exit() (os.Exit, a fatal signal)
 //   timeout   the run reached the scene's `until`, or only endless work is left
-export type Outcome = "ok" | "leak" | "deadlock" | "panic" | "exit" | "timeout";
+export type Outcome = "ok" | "parked" | "leak" | "deadlock" | "panic" | "exit" | "timeout";
 
 export type Params = Readonly<Record<string, Value>>;
 
@@ -135,9 +136,14 @@ export interface GoroutineNode extends NodeBase {
   count?: number;
   // The number of member 0 in text. Set 1 when the README counts from 1.
   base?: number;
-  // The caller. When main returns, any goroutine still blocked has leaked;
-  // when main is blocked and nothing can run, the program is deadlocked.
+  // The caller. When main returns, any non-resident goroutine still blocked
+  // has leaked; when main is blocked and nothing can run, the program is
+  // deadlocked.
   main?: boolean;
+  // Long-lived goroutine by design (for example, a pool worker or test harness
+  // loop in an exercise without Close). When main returns and only resident
+  // goroutines remain blocked, the run ends as "parked" rather than "leak".
+  resident?: boolean;
   // The goroutine exists only once another goroutine runs go(id).
   spawned?: boolean;
   // The colour of the values this goroutine creates: 0, 1, or 2. Give

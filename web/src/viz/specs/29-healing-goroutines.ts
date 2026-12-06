@@ -38,6 +38,8 @@ const K = {
   pulseMs: { value: 100, file: "check_test.go", text: "100 * time.Millisecond" },
   timeoutMs: { value: 350, file: "check_test.go", text: "350 * time.Millisecond" },
   pulsesBeforeWedge: { value: 5, file: "check_test.go", text: "pulsesBeforeWedge = 5" },
+  noReadWedge: { value: 1, file: "check_test.go", text: "pulsesBeforeWedge = 1" },
+  noReadWait: { value: 2, file: "check_test.go", text: "time.Sleep(2 * timeout)" },
   wantPulses: { value: 12, file: "check_test.go", text: "12 // more than one generation's worth" },
   deadlineS: { value: 5, file: "check_test.go", text: "time.After(5 * time.Second)" },
   verdictWait: { value: 5, file: "check_test.go", text: "time.Sleep(5 * timeout)" },
@@ -52,13 +54,13 @@ const gens = Math.ceil(wantPulses / wedgeAfter);
 const deadlineMs = K.deadlineS.value * 1000;
 // Generation k starts when the steward's timer fires, 350 ms after the
 // previous generation's last pulse.
-const genStart = (k: number): number => k * (wedgeAfter * pulseMs + timeoutMs);
+const genStart = (k: number, wedge: number = wedgeAfter): number => k * (wedge * pulseMs + timeoutMs);
 const lastPulseMs = genStart(gens - 1) + (wantPulses - (gens - 1) * wedgeAfter) * pulseMs;
 const verdictMs = lastPulseMs + K.verdictWait.value * timeoutMs;
 
 // MockWard.Start's goroutine: tick, pulse without blocking, and after
 // pulsesBeforeWedge pulses return without closing heartbeat.
-function wardProgram(doneOf: (i: number) => string) {
+function wardProgram(doneOf: (i: number) => string, wedge: number = wedgeAfter) {
   return function* ({ i }: { i: number }): Generator<Op, void, SelectResult> {
     yield start("ticker");
     let pulses = 0;
@@ -73,7 +75,7 @@ function wardProgram(doneOf: (i: number) => string) {
       pulses++;
       // select { case heartbeat <- struct{}{}: default: }
       yield notify("wardHeartbeat", SIGNAL);
-      if (pulses >= wedgeAfter) {
+      if (pulses >= wedge) {
         // Wedged: the goroutine just returns; defer ticker.Stop() runs.
         yield stop("ticker");
         return;
@@ -88,7 +90,7 @@ export default defineViz({
   schema: 3,
   exercise: "29-healing-goroutines",
   // One README fence draws both states, so both Problem tiers pin that fence.
-  diagrams: { today: "fnv1a:0d54a23f", goal: "fnv1a:0d54a23f" },
+  diagrams: { today: "fnv1a:698aa39b", goal: "fnv1a:698aa39b" },
   constants: K,
   scenes: [
     {
@@ -177,12 +179,7 @@ export default defineViz({
                   return;
                 }
                 if (r.i === 1) {
-                  const f = yield select([onSend("ownHeartbeat", r.tok!), onRecv("done")]);
-                  if (f.i === 1) {
-                    yield close("wardDone");
-                    yield close("ownHeartbeat");
-                    return;
-                  }
+                  yield notify("ownHeartbeat", SIGNAL);
                   yield reset("timeout");
                   continue;
                 }
@@ -198,7 +195,7 @@ export default defineViz({
               }
             },
           }),
-          ownHeartbeat: channel({ label: "output", pos: [3, 0], cap: 0 }),
+          ownHeartbeat: channel({ label: "output", pos: [3, 0], cap: 1 }),
           caller: goroutine({
             label: "caller",
             pos: [4, 0],
@@ -239,6 +236,139 @@ export default defineViz({
         tests: { restart: { name: "TestStewardRestartsWedgedWard", short: "restart" } },
         clock: { unit: "ms" },
         expect: { outcome: "ok", t: verdictMs, tests: { restart: "pass" } },
+      },
+    },
+    {
+      id: "noread",
+      chip: "NoRead",
+      tier: "inside",
+      summary: `Caller ignores output for ${K.noReadWait.value * timeoutMs} ms. With cap 1 and default, steward loops and restarts ward-2.`,
+      knobs: [{ key: "mode", label: "heartbeat", options: ["cap 1 + default", "cap 0, block"], value: "cap 1 + default" }],
+      model: ({ mode }) => {
+        const nonBlocking = mode === "cap 1 + default";
+        const waitMs = K.noReadWait.value * timeoutMs;
+        return {
+          nodes: {
+            ward: goroutine({
+              label: "ward",
+              pos: [0, 0],
+              count: 2,
+              base: 1,
+              spawned: true,
+              program: wardProgram(() => "wardDone", K.noReadWedge.value),
+            }),
+            wardHeartbeat: channel({ label: "heartbeat", pos: [1, 0], cap: 1 }),
+            steward: goroutine({
+              label: "steward",
+              pos: [2, 0],
+              spawned: true,
+              program: function* ({ vars }: { vars: Record<string, number> }): Generator<Op, void, SelectResult> {
+                let k = 0;
+                vars.gens = 1;
+                yield go("ward[0]");
+                yield start("timeout");
+                for (;;) {
+                  const r = yield select([onRecv("done"), onRecv("wardHeartbeat"), onRecv("timeout")]);
+                  if (r.i === 0) {
+                    yield close("wardDone");
+                    yield close("ownHeartbeat");
+                    return;
+                  }
+                  if (r.i === 1) {
+                    if (nonBlocking) {
+                      yield notify("ownHeartbeat", SIGNAL, { at: "case heartbeat <- struct{}{}" });
+                    } else {
+                      const f = yield select([onSend("ownHeartbeat", r.tok!), onRecv("done")], {
+                        at: "case heartbeat <- struct{}{}:",
+                      });
+                      if (f.i === 1) {
+                        yield close("wardDone");
+                        yield close("ownHeartbeat");
+                        return;
+                      }
+                    }
+                    yield reset("timeout", { at: "timeoutC = newTimeout()" });
+                    continue;
+                  }
+                  yield close("wardDone");
+                  yield remake("wardDone");
+                  yield remake("wardHeartbeat");
+                  k++;
+                  vars.gens = k + 1;
+                  yield go(`ward[${k}]`);
+                  yield reset("timeout", { at: "timeoutC = newTimeout()" });
+                }
+              },
+            }),
+            ownHeartbeat: channel({ label: "output", pos: [3, 0], cap: nonBlocking ? 1 : 0 }),
+            caller: goroutine({
+              label: "caller",
+              pos: [4, 0],
+              main: true,
+              program: function* ({ vars }) {
+                yield go("steward");
+                yield sleep(waitMs);
+                if ((vars.gens ?? 0) >= 2) {
+                  yield pass("noread");
+                } else {
+                  yield fail("noread");
+                }
+                yield close("done");
+              },
+            }),
+            ticker: ticker([0, 1]),
+            wardDone: channel({ label: "wardDone", pos: [1, 1], cap: 0 }),
+            timeout: timer({ label: "timeout", pos: [2, 1], after: timeoutMs }),
+            done: channel({ label: "done", pos: [3, 1], cap: 0 }),
+          },
+          insight: nonBlocking
+            ? `Caller ignores output. A buffered default send skips waiting and lets the ${timeoutMs} ms timer fire at ${genStart(1, K.noReadWedge.value)} ms.`
+            : "Caller ignores output. Without default, forwarding parks the steward at 100 ms. It misses the timeout and never restarts ward-2.",
+          stops: nonBlocking
+            ? [
+                {
+                  when: { op: "return", g: "ward[0]" },
+                  say: "ward-1 sends one pulse and stops. Steward places it in buffered output without blocking.",
+                },
+                {
+                  when: { op: "go", g: "steward" },
+                  say: `No second pulse arrives in ${timeoutMs} ms. Steward closes wardDone and starts ward-2.`,
+                },
+              ]
+            : [
+                {
+                  when: { op: "block", g: "steward" },
+                  say: "No reader waits on output. Blocking send parks the steward and stalls the monitor loop.",
+                },
+                {
+                  when: { op: "close", node: "done" },
+                  say: `At ${waitMs} ms only 1 generation started. The no-reader test fails.`,
+                },
+              ],
+          tests: { noread: { name: "TestStewardKeepsMonitoringWithoutAReader", short: "no reader" } },
+          clock: { unit: "ms" },
+          code: {
+            file: "solution",
+            text: [
+              "@steward \t\theartbeat := make(chan struct{}, 1)",
+              "…",
+              "@steward \t\t\t\t\tselect {",
+              "@steward \t\t\t\t\tcase heartbeat <- struct{}{}:",
+              "@steward \t\t\t\t\tcase <-done:",
+              "@steward \t\t\t\t\t\tclose(wardDone)",
+              "@steward \t\t\t\t\t\treturn",
+              "@steward \t\t\t\t\tdefault:",
+              "@steward \t\t\t\t\t\t// Coalesce pulses while preserving monitoring.",
+              "@steward \t\t\t\t\t}",
+              "@steward \t\t\t\t\ttimeoutC = newTimeout()",
+            ].join("\n"),
+          },
+          expect: {
+            outcome: "ok",
+            t: waitMs,
+            tests: { noread: nonBlocking ? "pass" : "fail" },
+          },
+        };
       },
     },
   ],

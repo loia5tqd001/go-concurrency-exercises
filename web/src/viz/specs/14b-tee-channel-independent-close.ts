@@ -1,7 +1,7 @@
 // 14b separates delivery from closing. The scaffold holds value N until
 // both outputs receive it, so a fast output cannot close while the other is
 // unread. The goal satisfies the same contract with independent FIFO lanes.
-// The Queue and Next scenes expose the solution's actual sync.Cond queue.
+// The Queue scene exposes the solution's actual sync.Cond queue.
 
 import {
   append,
@@ -144,7 +144,7 @@ function today(): Model {
     insight:
       "The test reads out1 first. After one value, tee is stuck sending the same value to out2. out2 has no reader. So tee stops reading in, and out1 never closes.",
     stops: [
-      { when: { op: "select", g: "tee" }, say: "out1 gets one value. tee still needs to send it to out2." },
+      { when: { op: "select", g: "tee", node: "out1" }, say: "out1 gets one value. tee still needs to send it to out2." },
       { when: { op: "block", g: "tee" }, say: "No one reads out2. tee waits there and stops reading the sensor." },
     ],
     tests,
@@ -208,11 +208,11 @@ function independent(fastIndex: number): Model {
             const r: SelectResult = yield select([onRecv("in"), onRecv("done")]);
             if (r.i === 1) break;
             if (!r.ok) break;
-            yield send("out1", r.v);
-            yield send("out2", r.v);
+            yield send(fast, r.v);
+            yield send(slow, r.v);
           }
-          yield close("out1");
-          yield close("out2");
+          yield close(fast);
+          yield close(slow);
         },
       }),
       out1: channel({ label: "out1", pos: [3, 0], cap: N }),
@@ -354,7 +354,7 @@ function queueScene(): Model {
 export default defineViz({
   schema: 3,
   exercise: "14b-tee-channel-independent-close",
-  diagrams: { today: "fnv1a:56addd3c", goal: "fnv1a:56addd3c" },
+  diagrams: { today: "fnv1a:1d48c26e", goal: "fnv1a:1d48c26e" },
   constants: K,
   scenes: [
     {

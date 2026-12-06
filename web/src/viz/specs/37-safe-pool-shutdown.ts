@@ -124,10 +124,10 @@ const today = {
   code: {
     file: "main.go",
     text: `
-@test func (p *Pool) Submit(job func()) (accepted bool) {
-@test 	p.jobs <- job
-@test 	return true
-@test }
+@test,submit func (p *Pool) Submit(job func()) (accepted bool) {
+@test,submit 	p.jobs <- job
+@test,submit 	return true
+@test,submit }
 …
 @worker func (p *Pool) worker() {
 @worker 	for job := range p.jobs {
@@ -196,7 +196,7 @@ const goal = {
         });
       },
     }),
-    senders: waitgroup({ label: "WaitGroup", pos: [0, 1] }),
+    senders: waitgroup({ label: "senders", pos: [0, 1] }),
     jobsWG: waitgroup({ label: "wg", pos: [3, 1] }),
     accepted: fact({ label: "accepted", pos: [1, 2], value: 0 }),
     ran: fact({ label: "ran", pos: [4, 1], value: 0 }),
@@ -206,7 +206,7 @@ const goal = {
   insight:
     "Watch accepted and ran meet before jobs closes. Later Submit calls see closed and return false. They do not run a job or touch jobs.",
   stops: [
-    { when: { op: "set", node: "closed" }, say: "Close stops new work. The jobsWG drain still waits for every accepted job to finish." },
+    { when: { op: "set", node: "closed" }, say: "Close stops new work. The wg drain still waits for every accepted job to finish." },
     { when: { op: "close", node: "jobs" }, say: "After the drain reaches zero, Close closes jobs. The workers exit." },
     { when: { op: "inc", node: "rejected" }, say: `All ${POSTCLOSE} late Submit calls return accepted=false without sending.` },
   ],
@@ -399,7 +399,7 @@ const drain = {
     ran: fact({ label: "ran", pos: [3, 0], value: 0 }),
     closed: fact({ label: "closed", pos: [2, 1], value: "open", states: ["open", "closed"] }),
   },
-  insight: `Twenty Add calls pair with twenty Done calls. Close changes wg from ${K.jobs.value} to 0 before it closes jobs. No accepted job can still run when Close returns.`,
+  insight: `Twenty Add calls pair with twenty Done calls. Workers drop wg from ${K.jobs.value} to 0 as jobs finish. Close waits for zero, then closes jobs.`,
   stops: [
     { when: { op: "wait", g: "test", node: "wg" }, say: `The counter still has accepted jobs to finish, so Close waits instead of returning early.` },
     { when: { op: "close", node: "jobs" }, say: "The counter reaches 0. Now Close closes jobs, and the worker loops end." },
@@ -484,7 +484,7 @@ ${SOLUTION_WORKER}`,
 export default defineViz({
   schema: 3,
   exercise: "37-safe-pool-shutdown",
-  diagrams: { today: "fnv1a:01097e30", goal: "fnv1a:01097e30" },
+  diagrams: { today: "fnv1a:eb753a8c", goal: "fnv1a:eb753a8c" },
   constants: K,
   scenes: [
     {

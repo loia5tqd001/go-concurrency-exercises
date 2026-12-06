@@ -1,4 +1,4 @@
-# Healing Goroutines: Restarting a Wedged Worker - Suggested Solutions
+# Healing Unhealthy Goroutines: A Steward That Restarts a Wedged Ward — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `29-healing-goroutines/`. Try the exercise first. Come back if you are stuck or want to compare approaches.
 
@@ -37,35 +37,29 @@ The returned function only passes values through. It gives the ward its own inco
 
 There is no timeout tracking and no restart logic. When the first ward wedges, the returned heartbeat stays silent forever. That is the single point of failure the steward should remove.
 
-An older run showed two of the three failures:
+Running `go test -race` against the starter `main.go` fails all three restart/monitoring tests, while `TestStewardStopsOnDone` passes on a healthy ward:
 
 ```
 === RUN   TestStewardRestartsWedgedWard
-    check_test.go:47: timed out after only 5 pulse(s); an unsupervised ward would already have gone silent for good after 5 pulses (~500ms) - the steward does not appear to be restarting it
+    check_test.go:44: timed out after only 5 pulse(s); an unsupervised ward would already have gone silent for good after 5 pulses (~500ms) - the steward does not appear to be restarting it
 --- FAIL: TestStewardRestartsWedgedWard (0.00s)
 === RUN   TestStewardUsesFreshPerGenerationDone
-    check_test.go:114: timed out waiting for 3 ward generations to start; only 1 started
+    check_test.go:95: timed out waiting for 3 ward generations to start; only 1 started
 --- FAIL: TestStewardUsesFreshPerGenerationDone (0.00s)
+=== RUN   TestStewardKeepsMonitoringWithoutAReader
+    check_test.go:157: steward started 1 ward generation(s) with no heartbeat reader, want at least 2 - forwarding a heartbeat appears to block the monitor loop
+--- FAIL: TestStewardKeepsMonitoringWithoutAReader (0.00s)
 === RUN   TestStewardStopsOnDone
 --- PASS: TestStewardStopsOnDone (0.00s)
 FAIL
-FAIL	github.com/loia5tqd001/go-concurrency-exercises/29-healing-goroutines	0.426s
-FAIL
 ```
 
-`TestStewardRestartsWedgedWard` and `TestStewardUsesFreshPerGenerationDone` fail. The naive code never starts a second generation.
-
-`TestStewardStopsOnDone` passes. It uses a healthy ward with `pulsesBeforeWedge = 1000`. A pass-through steward stops when its `done` closes.
-
-`TestStewardKeepsMonitoringWithoutAReader` also fails. It never starts
-the second generation it expects.
-
-`-race` shows the same three clean assertion failures. There is no hang
-or panic. `check_test.go` supplies all four tests.
+The starter code passes caller `done` and the ward heartbeat straight
+through. It never restarts a stalled ward or creates a fresh `wardDone`.
 
 ## Approach: one monitoring goroutine, per-generation steward-owned `wardDone`
 
-```go {32,33,98,99}
+```go {32,33,76,81,97,98,99}
 package main
 
 import (
@@ -210,39 +204,18 @@ The `"no pulse this round"` message is neutral. The naive code prints it forever
 - **Close the old `wardDone` before starting a new generation.** At each loop point, the variables name one live generation. Reassigning `wardHeartbeat` drops the old heartbeat. The steward abandons the old wedged goroutine and does not wait for it.
 - **`close(wardDone)` never blocks.** This asks a possibly wedged ward to stop. Closing a channel returns immediately. A send could block forever.
 - **Use `time.After` for each generation deadline.** A fresh `time.After(timeout)` needs no stop or `Reset` state. Unlike a reused `time.Timer`, it needs no reuse logic. Go 1.23 removed the stale-value problem after `Timer.Reset`. The module uses Go 1.25.
-- **Set `wardHeartbeat = nil` if the ward closes it.** The old code used `ok == false`. A receive from a closed channel succeeds every time. A `continue` would become a hot loop and stop `synctest`'s clock. A nil channel blocks that `select` arm, leaving `timeoutC` active.
-- **The old loop could hang under `synctest.Test`.** The test would wait forever instead of failing fast.
-- **Do not let heartbeat forwarding stall monitoring.** The one-slot
-  buffer and non-blocking send combine pulses when the consumer is slow.
-  A blocking send could hide a wedge.
-  `TestStewardKeepsMonitoringWithoutAReader` checks this directly.
-- **`Dones()` catches a reused `done`.** `MockWard` calls `return` when it wedges. A steward can restart correctly but reuse `done`. `Dones() []<-chan struct{}` records each generation's channel in order. `TestStewardUsesFreshPerGenerationDone` checks that each channel is new.
-- **`TestStewardStopsOnDone` catches restarts on a fixed interval.** It reads 40 pulses, or four full `timeout` periods, from a healthy ward. It calls `Generations()` and checks `Generations() == 1`. A steward that resets its time since the last pulse passes. A fixed-interval steward restarts the healthy ward.
+- **Set `wardHeartbeat = nil` if the ward closes it.** A closed channel always returns immediately with `ok == false`. A `continue` without nilling would spin in a tight loop and starve `timeoutC` under `synctest`. Setting the channel to `nil` blocks that `select` arm until `timeoutC` restarts the ward.
+- **Do not let heartbeat forwarding stall monitoring.** The one-slot buffer and non-blocking `default` coalesce pulses when the consumer is slow. `TestStewardKeepsMonitoringWithoutAReader` checks that monitoring keeps restarting generations even with no heartbeat reader.
+- **`Dones()` catches a reused `done`.** `MockWard` calls `return` when it wedges. A steward could restart generations while still reusing caller `done`. `TestStewardUsesFreshPerGenerationDone` checks `Dones()` to ensure each generation receives a new channel.
+- **`TestStewardStopsOnDone` catches fixed-interval restarts.** It reads 40 pulses across four `timeout` periods from a healthy ward and asserts `Generations() == 1`. Resetting `timeoutC` on each pulse passes; a fixed `time.Ticker` fails.
 
 ### Alternative worth naming: composing `wardDone` with `done` via `or()`
 
-The book's version does not close `wardDone` on the `done` path. It starts each generation with `or(wardDone, done)`. This "or-done channel" closes when either input closes. The steward's `done` therefore stops the current generation.
+Another pattern passes `or(wardDone, done)` into each ward instead of closing `wardDone` from `case <-done:`. Both close the ward's `done` when the steward stops, and `or()` cleans up nested stewards automatically. Closing `wardDone` directly avoids needing an `or()` helper and passes every test cleanly.
 
-This exercise requires the steward to close `wardDone` itself. This solution follows that rule.
+## Key takeaways
 
-Both versions behave the same for a direct steward. The `or()` version also cleans up composed stewards. It needs readers to know the `or()` pattern.
+All four tests pass under `go test -race`. Two subtle traps to remember:
 
-## Verified
-
-The naive `main.go` fails three tests: `TestStewardRestartsWedgedWard`,
-`TestStewardUsesFreshPerGenerationDone`, and
-`TestStewardKeepsMonitoringWithoutAReader`. `TestStewardStopsOnDone`
-passes because it never wedges. Use `go test -v ./...` or
-`go test -race -v ./...` to see this.
-
-The scratch module has `go.mod` pinned to `go 1.25.6`. `go build ./...`,
-`go vet ./...`, and `gofmt -l .` are clean. The
-`go test -race -count=5` run passes all four tests every time.
-
-An earlier `continue`-only version kept using CPU in a tight loop on a closed `wardHeartbeat`. `MockWard` does not test that case. The `go test -race -count=5` repetition alone did not catch it. After setting the channel to nil, `go test -race -count=20 ./...` passed 20 times. The full `go test -race -count=5 ./...` run also passed after the fix.
-
-Two wrong variants confirmed the tests. Reusing the caller's `done` fails only `TestStewardUsesFreshPerGenerationDone`. A `time.Ticker` on `timeout` that never resets fails only `TestStewardStopsOnDone`.
-
-`go run .` also printed pulses after the first wedge. It ended with a `ward generations started:` count above one. The exact count changes with real-clock timing, usually 2 to 3.
-
-The real `29-healing-goroutines/main.go` stayed unchanged. All fix iterations used a scratch copy.
+- Reusing the caller's `done` instead of creating a fresh `wardDone` fails `TestStewardUsesFreshPerGenerationDone`.
+- Using a fixed-interval timer instead of resetting on every pulse fails `TestStewardStopsOnDone`.

@@ -128,8 +128,8 @@ Design notes:
 - **Premium users skip the limit.** `process()` runs inline. It uses no
   timeout and no lock.
 - **`TimeUsed` is a `time.Duration`.** The starting field is `int64`,
-  which loses partial seconds. `time.Duration` keeps them.
-- A job killed after 2.1s adds 2.1s, not 2s.
+  which loses partial seconds. Using `time.Duration` keeps them, so a
+  job stopped after 2.1s records 2.1s instead of 2s.
 - **Each `User` has one `sync.Mutex`.** Zero values work, so test literals
   like `&User{ID: ..., IsPremium: ...}` still work. The lock makes all
   requests for one user run one at a time. The quota update is protected
@@ -144,10 +144,8 @@ Design notes:
 - A killed request leaves its goroutine running. Go cannot stop it. That
   goroutine does not use `u.mu`, so it cannot block later requests.
 
-**Verified:** the naive stub fails the current `check_test.go`. This
-solution passes `go vet ./...` and `go test -race -count=3 ./...`. It
-passes all tests, including the synctest tests and the two real-clock
-concurrency tests.
+This solution passes `go vet` and `go test -race` across all seven
+tests: the two `synctest` tests and all five real-clock tests.
 
 ## Variant: `time.Timer` instead of `context`
 
@@ -172,8 +170,8 @@ calls for one user. Approach 1 therefore holds the lock for the full call.
   goroutine keeps running.
 - Store `TimeUsed` as a `time.Duration`, not whole seconds. This keeps
   partial seconds exact.
-- For a repeated quota, compute `remaining := quota - TimeUsed` on every
-  call. Use it as the timeout.
+- For a shared lifetime quota, compute `remaining := quota - TimeUsed` on
+  every call. Use it as the timeout.
 - On timeout, add exactly `remaining` to usage. That is the time already
   used.
 - Hold one user's mutex for the full `HandleRequest` call. Check quota,

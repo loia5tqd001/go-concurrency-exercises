@@ -1,4 +1,4 @@
-# Actor model: a bank account without locks
+# Actor Model: A Bank Account With No Locks — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `19-actor-model/`. Try the exercise first. Come back if you get stuck.
 
@@ -31,24 +31,25 @@ func (a *Account) Withdraw(amount int) error {
 }
 ```
 
-The code reads and writes `balance` with no synchronization. `Withdraw` also checks no funds. I ran `go test -race ./...` against this version. It fails in several ways:
+The code reads and writes `balance` with no synchronization. `Withdraw`
+checks no funds. Under `go test -race`, the starter fails in several ways:
 
 ```
 --- FAIL: TestAccountBasicOperations (0.00s)
-    check_test.go:130: Withdraw(1000) from balance 120 = <nil>, want ErrInsufficientFunds
-    check_test.go:133: balance after rejected withdraw = -880, want unchanged 120
+    check_test.go:115: Withdraw(1000) from balance 120 = <nil>, want ErrInsufficientFunds
+    check_test.go:118: balance after rejected withdraw = -880, want unchanged 120
 --- FAIL: TestAccountConcurrentSafety (0.00s)
-    check_test.go:182: final balance = 10836, want 11000 (exactly initial + 1000 concurrent deposits of 1)
+    check_test.go:152: final balance = 10836, want 11000 (exactly initial + 1000 concurrent deposits of 1)
     testing.go:1617: race detected during execution of test
 WARNING: DATA RACE
-Read at 0x00c000010358 by goroutine 17:
-  (*Account).Deposit()  main.go:67
-Previous write at 0x00c000010358 by goroutine 16:
-  (*Account).Deposit()  main.go:67
+Read by goroutine 17:
+  (*Account).Deposit()  main.go:35
+Previous write by goroutine 16:
+  (*Account).Deposit()  main.go:35
 --- FAIL: TestAccountWithdrawRejectsInsufficientFunds (0.00s)
-    check_test.go:231: final balance went negative: -50
+    check_test.go:198: final balance went negative: -50
 --- FAIL: TestNewAccountStartsActorGoroutineAndCloseStopsIt (0.00s)
-    check_test.go:358: goroutine count was 2 before NewAccount and 2 right after (want it to increase)
+    check_test.go:295: goroutine count was 2 before NewAccount and 2 right after (want it to increase) - ...
 ```
 
 `Withdraw(1000)` from a balance of 120 succeeds and leaves -880. The funds check is missing.
@@ -184,20 +185,17 @@ func main() {
 }
 ```
 
-`go test -race -count=20 ./...` passes all 20 runs. The balances are exact, and there are no races.
-
-This includes the insufficient-funds test. No more than `initial/amount` withdrawals succeed, and the balance never goes negative.
-
-Both `Close` tests also pass. The actor goroutine starts in `NewAccount` and stops after `Close`.
+`TestAccountWithdrawRejectsInsufficientFunds` and both `Close` tests
+pass under `go test -race`.
 
 Two details are easy to get wrong:
 
-- `check_test.go` requires the `Withdraw` check and debit to act as one step. They sit in the same `case opWithdraw:` inside one goroutine. No other request can run between them.
-- `Deposit` waits on `<-reply` and discards the value. That wait is required.
-- `req.reply <- response{...}` is a send on an unbuffered channel. If `Deposit` does not receive, `run` blocks while replying.
-- The whole account then stops. I removed `<-reply` and ran `TestAccountBasicOperations`.
-- It reported `Balance() did not return within 2s - a wedged actor goroutine blocks every future call too` after about two seconds.
-- The timeout guard turns a long hang into a short, clear failure.
+- `check_test.go` requires the `Withdraw` check and debit to act as one
+  step. Placing them in one `case opWithdraw:` branch inside the actor
+  guarantees no other request interleaves between check and update.
+- When `Deposit` gives `req.reply` an unbuffered channel and `run` replies
+  to it, `Deposit` must read `<-reply`. Skipping that read wedges `run` on
+  `req.reply <- ...` and triggers `check_test.go`'s 2s timeout guard.
 
 ## Approach 1b: actor goroutine with typed messages instead of a tagged struct
 
@@ -312,22 +310,17 @@ func main() {
 }
 ```
 
-`go test -race -count=20 ./...` passes all 20 runs. This includes both `Close` tests.
-
 Compared with Approach 1:
 
-- `Deposit` needs no reply channel. `DepositCommand` has no `replyCh`, and `loop` sends no reply.
-- There is no drain to forget. The unbuffered send completes when `loop` receives the command.
-- `loop` updates `balance` before it handles another message. A later `Withdraw` or `Balance` sees the deposit.
-- The type switch is less safe at compile time. `Command any` accepts any value.
-- The `switch` has no `default`. An unknown message is dropped with no error.
-- If that message has a reply channel, its caller waits forever.
-- The closed `request` struct in Approach 1 cannot have the wrong shape.
-- The type-switch version saves one line of setup per message, but loses a compile-time guarantee.
-- It has one less layer. There is no `response` and `kind` pair shared by all operations.
-- `WithdrawCommand` has an `amount` and a reply for `err`. `GetBalanceCommand` has neither amount nor `err`.
-- The actor sends a `response` on the `reply` channel in Approach 1.
-- This is a style choice, not a correctness or safety change.
+- `Deposit` needs no reply channel here because `DepositCommand` does not
+  carry `replyCh`. The unbuffered `cmdCh` handoff still confirms the
+  actor received it before handling later requests.
+- `loop` updates `balance` before taking the next command, so later
+  `Withdraw` and `Balance` calls see the deposit.
+- The type switch is less safe at compile time (`Command any`), and an
+  unknown command with no `default` branch would be dropped silently.
+
+Both `Close` tests and `go test -race` pass cleanly.
 
 ## Approach 2: mutex-based, valid but not for this exercise
 
@@ -409,11 +402,12 @@ func main() {
 }
 ```
 
-This version fails two checks, not just the lock ban. `TestMainDoesNotUseLocks` fails because the file imports `sync.Mutex`.
-
-I added the no-op `Close` so the code would compile. `TestNewAccountStartsActorGoroutineAndCloseStopsIt` still fails.
-
-`NewAccount` never raises the goroutine count. That is the main structural difference between the two designs.
+This version fails two checks, not just the lock ban.
+`TestMainDoesNotUseLocks` rejects the file because it uses `sync.Mutex`
+(`TestMainDoesNotUseLocks` also rejects `sync.RWMutex`, `sync.Map`, and
+`sync/atomic`). Adding a no-op `Close` compiles, yet
+`TestNewAccountStartsActorGoroutineAndCloseStopsIt` still fails because
+`NewAccount` never starts a goroutine.
 
 Here are the concrete differences:
 
@@ -436,7 +430,7 @@ Use a mutex when the state is simple and local. Use it when no background gorout
 
 - The actor is correct because only `run` touches `balance`. No lock is needed because there is no shared access.
 - `Withdraw` gets one-step check and debit from the same rule. Both steps sit in one `case` in one goroutine.
-- Every request and reply must finish. `Deposit` looks like it wastes a receive, but skipping `<-reply` stops the actor.
-- I removed the receive and ran `TestAccountBasicOperations`. The timeout guard failed it fast.
+- Every request and reply must finish: when `Deposit` uses a reply
+  channel, skipping `<-reply` stalls the actor goroutine.
 - The mutex version also solves the concurrency problem. It is common and correct, but this exercise does not ask for it.
 - Use an actor for explicit message passing or a background owner. Use a mutex for simple in-process state.

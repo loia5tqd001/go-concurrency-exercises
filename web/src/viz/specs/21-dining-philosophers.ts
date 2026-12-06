@@ -218,7 +218,7 @@ export default defineViz({
   exercise: "21-dining-philosophers",
   // The README's one plain fence draws the today state. There is no goal
   // scene, so both pins hold that fence's hash.
-  diagrams: { today: "fnv1a:15103625", goal: "fnv1a:15103625" },
+  diagrams: { today: "fnv1a:18b0d5ea", goal: "fnv1a:18b0d5ea" },
   constants: K,
   scenes: [
     {

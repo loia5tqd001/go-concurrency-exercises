@@ -1,4 +1,4 @@
-# Limit Your Crawler — Suggested Solutions
+# Limit your crawler — Suggested Solutions
 
 > **Spoiler warning.** This file contains full worked solutions for `00-limit-crawler/`. Try solving it yourself first. Come back if you are stuck or want to compare approaches.
 
@@ -23,8 +23,8 @@ run within milliseconds. A test run of the starting stub fails in under
 one second:
 
 ```
-    check_test.go:53: There exists a two crawls that were executed less than 1 second apart.
-    check_test.go:54: Solution is incorrect.
+    check_test.go:49: There exists a two crawls that were executed less than 1 second apart.
+    check_test.go:50: Solution is incorrect.
 --- FAIL: TestMain (0.00s)
 FAIL
 ```
@@ -95,18 +95,18 @@ Only one goroutine can receive each value. This limits `fetcher.Fetch` to
 one call per second. The other goroutines wait at `<-throttle`. They still
 run at the same time, so `Crawl()` still starts concurrently.
 
-Verified in a scratch copy. `go test -race -count=5 ./...` passed all
-five runs (`ok  	limitcrawler	66.937s`). That is about 13.4s per run. It
-matches the README's expected `13.009s` range for 4 URLs and depth 4.
+`TestMain` passes under `go test -race` in about 13.4s. That matches the
+README's expected `13.009s` range for these pages and depth.
 
-**Tradeoffs:** `time.Tick` creates a ticker that cannot stop. This is fine
-for this short program. A long-running service should use `time.NewTicker`
-and call `Stop()`. Keep the ticker shared so every goroutine uses the same
-one. Both versions need one shared channel and one receive per fetch.
+**Tradeoffs:** before Go 1.23, `time.Tick` created a ticker the garbage
+collector could not reclaim. Since Go 1.23, an unreferenced ticker is
+collected cleanly. For explicit shutdown in a long-lived service, prefer
+`time.NewTicker` and `defer ticker.Stop()`. Keep the ticker shared so
+every goroutine uses the same one.
 
 ## Approach 2: Mutex-guarded "last fetch" timestamp + `time.Sleep`
 
-```go {17,18,20}
+```go {17-20,22,34}
 package main
 
 import (
@@ -175,11 +175,9 @@ wait too little and fetch in the same window. Holding the lock during
 `time.Sleep` makes goroutines wait their turn.
 
 **Tradeoffs:** this has more lines and more subtle code. A common bug is
-unlocking before the sleep, which starts the race again. It can compute
-the wait each time, so it can support changing rates. For a fixed rate,
-Approach 1 is simpler and common Go style.
-
-Verified in the same scratch setup: `go test -race -count=3 ./...` passed all 3 runs (`ok  	limitcrawler	39.801s`).
+unlocking before the sleep, which starts the race again. It can compute the wait each time, so it can support changing rates. For
+a fixed rate, Approach 1 is simpler and common Go style. Both pass
+`go test -race`.
 
 ## Key takeaways
 

@@ -1,13 +1,12 @@
-# Livelock & Starvation
+# Livelock & Starvation: Two Failure Modes Beyond Deadlock
 
-Livelock and starvation are different from deadlock. See
-[21-dining-philosophers](../21-dining-philosophers).
+Livelock and starvation differ from deadlock in
+[21-dining-philosophers](../21-dining-philosophers):
 
-- **Livelock** — goroutines stay busy but make no progress. They keep
-  reacting to each other in lockstep. A CPU graph can look healthy, which
-  hides the problem.
-- **Starvation** — overall progress continues. But an unfair policy denies
-  service to one participant forever.
+- **Livelock** — goroutines keep running and reacting to each other, yet
+  make no forward progress. A healthy CPU graph hides the stall.
+- **Starvation** — overall throughput stays healthy, yet an unfair
+  policy denies service to one participant forever.
 
 ## Part 1 — Livelock: `RunLivelockDemo`
 
@@ -15,31 +14,37 @@ Livelock and starvation are different from deadlock. See
 func RunLivelockDemo(attempts int) (aProgress, bProgress int)
 ```
 
-Two workers, A and B, share one resource. Each tries to acquire and
-release it up to `attempts` times. Every attempt follows this protocol.
-Keep its shape and `probeWindow` value exact. The timing check in
-`check_test.go` depends on them:
+Two workers, A and B, share one resource in [main.go](./main.go). Each
+tries to acquire and release it up to `attempts` times. Keep this exact
+protocol and `probeWindow` value, because [check_test.go](./check_test.go)
+checks timing:
 
 1. Announce as a contender for this round.
-2. Sleep `probeWindow`. Let every contender announce before anyone reads.
+2. Sleep `probeWindow` so every contender announces before any read.
 3. Snapshot the contender count.
-4. Sleep `probeWindow` again. Let every contender read before anyone
-   withdraws.
-5. Withdraw. Then act on the step-3 snapshot. One contender means a win.
-   More than one means a collision. Every colliding worker backs off before
-   retrying.
+4. Sleep `probeWindow` again so every contender reads before withdrawing.
+5. Withdraw, then inspect the snapshot. `1` contender wins; `> 1` means
+   a collision, so sleep a backoff duration before retrying.
 
-**The bug:** both workers back off for the same fixed time. The collision
-repeats forever. Both workers stay busy, but neither makes progress. This
-is livelock, not deadlock.
+```
+PART 1 - LIVELOCK (2 workers, probeWindow 1ms twice per round)
 
-**The fix:** randomize step 5's backoff for each worker. Change nothing
-else. Give each worker its own seeded RNG. Do not use one shared global
-RNG. The jittered run must stay reproducible.
+  today (fixed 10ms backoff)        goal (per-worker seeded RNG)
+  A: read=2 ─▶ sleep 10ms           A: read=2 ─▶ sleep 10ms+randA
+  B: read=2 ─▶ sleep 10ms           B: read=2 ─▶ sleep 10ms+randB
+       │                                 │
+       ▼                                 ▼
+  wake together, collide again      wakes drift apart: a=5  b=5
+```
 
-The naive `go run .` prints no progress for several real seconds. That is
-the bug. `check_test.go` uses `testing/synctest`, so tests use no real
-wait time.
+**The bug:** both workers sleep the same fixed backoff, so they wake
+together and collide every round (`aProgress=0`, `bProgress=0`). Running
+`main.go` (`go run .` locally) prints zero progress for seconds.
+
+**The fix:** give each worker its own seeded RNG (`*rand.Rand`) for
+step 5's randomized backoff, and change nothing else. Never share one
+unlocked RNG across goroutines. Deterministic seeds keep `synctest` runs
+reproducible.
 
 ## Part 2 — Starvation: `Dispatcher`
 
@@ -50,50 +55,35 @@ func (d *Dispatcher) SubmitLowPriority(job int)
 func (d *Dispatcher) RunDispatchCycles(n int) (highCompleted, lowCompleted int)
 ```
 
-`RunDispatchCycles(n)` is the signature. Each call to `RunDispatchCycles`
-runs `n` cycles.
-Each cycle completes one job queued at that moment. `Submit*` calls may
-happen before or between these calls.
-
-**The bug:** the dispatcher uses strict priority. A cycle takes a
-high-priority job if one is queued. It looks at low-priority jobs only
-when high priority is empty. A high-priority backlog can starve low
-priority forever. The dispatcher still does useful work.
-
-**The fix — make it fair:**
-
-- The oldest low-priority job must complete within **10 cycles**. This
-  holds for any high-priority backlog. Aging allows this. With several low
-  jobs, FIFO order applies on their aging turns.
-- When both queues stay busy, high-priority work must take **at least
-  two-thirds** of completed cycles.
+Each cycle of `RunDispatchCycles(n)` completes one waiting job. Calls to
+`SubmitHighPriority` and `SubmitLowPriority` may happen before or
+between cycles. Tests call `RunDispatchCycles(1)` repeatedly in a loop,
+so aging counters must persist on `Dispatcher`, not as a local loop
+variable.
 
 ```
-PART 1 - LIVELOCK  (2 goroutines, probeWindow 1ms, twice per round)
+PART 2 - STARVATION (20 high queued, 1 low, 10 cycles)
 
-  today (broken)                        goal (per-worker seeded RNG)
-  A ──▶ read=2 ──▶ sleep 10ms           A ──▶ read=2 ──▶ sleep 10ms+randA
-  B ──▶ read=2 ──▶ sleep 10ms           B ──▶ read=2 ──▶ sleep 10ms+randB
-                 │                                     │
-                 ▼                                     ▼
-      wake together, collide again      wakes drift apart,
-      forever: a=0  b=0  (still busy)   progress: a=5  b=5  (5 attempts)
-
-PART 2 - STARVATION  (20 high queued, 1 low, 10 cycles)
-
-  today (broken)                        goal (aging every 5th cycle)
-  high non-empty ──▶ take high          cycle 5      ──▶ take low
-  high empty     ──▶ take low           other cycles ──▶ take high
-                   │                                   │
-                   ▼                                   ▼
-      high=10  low=0  (low starved)     high=9  low=1  (low waited 5 cycles)
-      backlog 1000: low never runs      backlog 1000: low within 10 cycles
-                                        both busy: high 4/5 = 80% >= 2/3
+  today (strict priority)           goal (age every 5th cycle)
+  high non-empty ─▶ take high       cycle 5      ─▶ take low
+  high empty     ─▶ take low        other cycles ─▶ take high
+       │                                 │
+       ▼                                 ▼
+  high=10  low=0 (starved)          high=9 low=1 (wait <= 10)
+                                    both busy: high 80% >= 2/3
 ```
+
+**The fix — make scheduling fair:**
+
+- Service the oldest waiting low-priority job within **10 cycles**, even
+  under an unbounded high-priority backlog. Serve queued low-priority
+  jobs in FIFO order on their aging turns.
+- Keep high-priority jobs at **at least two-thirds** of completed cycles
+  when both queues stay busy.
 
 ## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```

@@ -1,4 +1,4 @@
-# Load Balancer: Workers Schedule Themselves and Report Load — Suggested Solution
+# Load Balancer: Self-Scheduling Workers That Report Their Own Load — Suggested Solutions
 
 > **Spoiler warning.** Try the exercise first. Come back if you are stuck.
 
@@ -15,33 +15,27 @@ func (b *Balancer) Balance(work <-chan Request) {
 }
 ```
 
-This works for the first burst of up to `numWorkers` requests. Every
-request gets a fresh `Worker`. The problem appears when a request must
-go to a `Worker` that has already finished one job.
+For the first `numWorkers` requests, every `Worker` starts idle and completes one job. Right after that first job, `Worker.work` blocks forever on `done <- w` because nothing reads `b.done`:
 
 ```
-Worker finishes 1st request ──▶ done <- w blocks forever (nobody's listening)
-                                          │
-Balance dispatches a 2nd request to that same Worker:
-    w.requests <- req ──▶ blocks forever (Worker never comes back to receive)
-                                          │
-        Balance's ONE goroutine is now stuck on that send
-                                          │
-      every later request queued behind it in `work` waits forever too
+Worker finishes 1st job ─▶ done <- w blocks (no done reader)
+                             │
+Requests 2..17 ─▶ sit unread inside w.requests (buffer cap 16)
+                             │
+18th request to same Worker ─▶ w.requests <- req blocks Balance!
+every later request in work stalls behind Balance forever
 ```
+
+Each `w.requests` channel has capacity `16` (`requestBacklogPerWorker`), so requests 2 through 17 sit buffered and never finish. Any larger burst to that worker fills its buffer and blocks `Balance` too:
 
 ```
 --- FAIL: TestBalancerSurvivesMoreRequestsThanWorkers (2.00s)
-    check_test.go:109: request 6 never completed
+    check_test.go:93: request 6 never completed
 ```
-
-The naive code can look correct under light load. Each backend gets one
-request, so nothing queues. It only gets stuck when traffic exceeds the
-pool size.
 
 ## The fix
 
-Drain `done` in the same `select` as `work`:
+Drain `b.done` in the same `select` as `work`:
 
 ```go {6,7,8}
 func (b *Balancer) Balance(work <-chan Request) {
@@ -57,67 +51,24 @@ func (b *Balancer) Balance(work <-chan Request) {
 }
 ```
 
-Both cases run in one goroutine. So `b.pool` needs no mutex.
-`dispatch` and the `done` case cannot race each other. `heap.Fix` is the
-right call here. It is better than `Pop`/`Push` in this path.
-`w.pending--` changes a value that is already in the heap. `Fix`
-repairs the heap around that element in `O(log n)`. It uses the `index`
-that `Pool.Swap` already maintains.
+Both cases run in one goroutine, so `b.pool` needs no mutex and `dispatch` cannot race with `done`. Call `heap.Fix` rather than `Pop`+`Push`. Since `w.pending--` only lowers an item inside the heap, `Fix` repairs order via `Pool.Swap`'s index:
 
 ```
- dispatch: pending++, heap.Push          done: pending--, heap.Fix
-      ┌───────────────────────┐    ┌───────────────────────┐
-      ▼                       │    ▼                       │
-work ─▶ Balance ───────────────────▶ Balance ◀──────────────┘
-                                     ▲
-                                     └── done ◀── Worker.work
+work ─▶ Balance ─▶ dispatch (pending++, Push) ─▶ Worker.work
+           ▲                                           │
+           └─────── done (pending--, Fix) ◀────────────┘
 ```
 
-Now a `Worker`'s full lifecycle closes. `dispatch` adds to `pending`
-and sends a request. The `Worker` runs the request and reports back.
-`Balance` reduces `pending` and fixes the heap. The next `dispatch`
-then sees the `Worker`'s true load.
+## Why `requestBacklogPerWorker` is required
 
-## Another detail: why `w.requests` has a buffer
+Because `dispatch` sends inside `Balance`'s only goroutine, a full buffer blocks everything. `Balance` stops reading `done` for every worker. With capacity `0`, a worker on `done <- w` and `Balance` on `w.requests <- req` deadlock immediately.
 
-`dispatch` sends from `Balance`'s own goroutine, so the send is
-synchronous. Suppose `w.requests` had no buffer. A `Worker` could
-finish a job and still wait on `done <- w`. A send to that `Worker`
-would then deadlock. `Balance` could not reach the `done` case that
-frees the `Worker`. This is a circular wait between one `Worker` and
-the single `Balancer` goroutine. It can happen even if the code reads
-`done` correctly. `requestBacklogPerWorker` avoids it by letting the
-send queue instead of block. Pike's original version buffers its worker
-channels for the same reason. The given code already does this. It is
-not part of the fix above.
+`requestBacklogPerWorker = 16` absorbs bursts up to each worker's buffer size, just as Pike's original example buffers worker channels. Even capacity `1` deadlocks if a single worker receives back-to-back traffic faster than it drains. Exercise [33b](../33b-load-balancer-nonblocking-dispatch) sets `requestBacklogPerWorker` to `0` and shows how to queue inside `Balance` without blocking.
 
-## `requestBacklogPerWorker` is required, not cosmetic
-
-During review, I reduced `requestBacklogPerWorker` to `0`. It
-reproduced the original failure:
-`request N was never dispatched - balancer looks wedged`.
-Even `1` deadlocks a single-`Worker` pool when requests arrive faster
-than the `Worker` can drain them. This is not ordinary backpressure.
-It is a real circular wait. `Balance`'s send runs in the same goroutine
-that reads `done`. A full buffer therefore stops `done` handling for
-every `Worker`, not only the busy one. `16` fits this exercise's own
-traffic. It does not solve every load.
-[33b](../33b-load-balancer-nonblocking-dispatch) uses capacity `0`. It
-asks for a dispatcher that works without a buffer.
+All tests pass under `go test -race`.
 
 ## Key takeaways
 
-- The same loop that owns a self-scheduling pool's state must read its
-  `done` channel. If only one side of the state changes, the pool
-  quickly becomes stale.
-- `heap.Fix` is for a value whose key changed while you still have its
-  index. It is cheaper and more direct than `Pop` then `Push`.
-- Two goroutines can deadlock by sending to each other in a fixed order.
-  This can happen even after the obvious bug is fixed. A buffer on one
-  side breaks the cycle.
-
-**Verified**: the naive `main.go` fails
-`TestBalancerSurvivesMoreRequestsThanWorkers`. It passes only the
-sanity check where requests do not exceed workers. The fix above is
-`gofmt` and `vet` clean. It passes `go test -race -count=5` without
-flakes.
+- The same loop that dispatches load-balanced work must drain `done`, or worker state becomes stale immediately.
+- Use `heap.Fix` when a heap element's priority changes in place; it takes `O(log n)` without removing and reinserting the node.
+- Buffered worker channels only absorb bursts up to their capacity; removing the buffer requires non-blocking dispatch inside `Balance`.

@@ -1,4 +1,4 @@
-# Heartbeats: Detecting a Stalled Worker - Suggested Solutions
+# Heartbeats: Detecting a Stalled Worker Before It's Too Late — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `27-heartbeats/`. Try the exercise first. Come back if you are stuck or want to compare approaches.
 
@@ -21,21 +21,26 @@ func WorkWithTimeout(workUnits int, stallAfter int, perPulseTimeout time.Duratio
 
 ## Why the naive version is wrong
 
-```go {14}
+```go {19}
 func DoWork(done <-chan struct{}, pulseInterval time.Duration, workUnits int) (heartbeat <-chan struct{}, results <-chan int) {
-	hb := make(chan struct{}, 1) // buffered so the lone startup pulse below can complete even though nobody ever reads it
+	// Keep this buffer for the startup pulse.
+	// The naive WorkWithTimeout ignores heartbeat.
+	hb := make(chan struct{}, 1)
 	res := make(chan int)
 
 	go func() {
 		defer close(res)
 
+		// This one pulse does not show later progress.
 		select {
-		case hb <- struct{}{}: // one pulse, ever, right at startup
+		case hb <- struct{}{}:
 		case <-done:
 			return
 		}
 
-		checkIn := func() bool { return true } // BUG: never actually sends a heartbeat
+		// checkIn should send a heartbeat.
+		// The current callback does nothing.
+		checkIn := func() bool { return true }
 
 		for i := 0; i < workUnits; i++ {
 			if !SimulateUnit(done, i, pulseInterval, checkIn) {
@@ -76,24 +81,23 @@ One flat deadline cannot pass both timing tests:
 
 The naive deadline is `perPulseTimeout(300ms) * workUnits(5) = 1500ms`. It is too short for the first test and too long for the second. Only a timer that resets on activity can pass both.
 
-Verified with the `go1.25.6` toolchain. Set `GOROOT` to that toolchain. `go test -race -timeout 30s -v ./...` fails all three tests against the naive `main.go`:
+Running `go test -race` fails all three tests against the naive `main.go`:
 
 ```
 === RUN   TestNoStallCompletesSuccessfully
-    check_test.go:33: expected nil error for a normal run, got work timed out after 1.5s
+    check_test.go:27: expected nil error for a normal run, got work timed out after 1.5s
 --- FAIL: TestNoStallCompletesSuccessfully (0.00s)
 === RUN   TestStallDetectedPromptly
-    check_test.go:89: did not detect the stall promptly: took 1.5s, want at most 1.3s (stall starts at 800ms + one perPulseTimeout of 300ms)
+    check_test.go:70: did not detect the stall promptly: took 1.5s, want at most 1.3s (stall starts at 800ms + one perPulseTimeout of 300ms)
 --- FAIL: TestStallDetectedPromptly (0.00s)
 === RUN   TestConcurrentSafety
-    check_test.go:129: caller 0: work timed out after 900ms
-    check_test.go:129: caller 1: work timed out after 900ms
-    check_test.go:129: caller 2: work timed out after 900ms
+    check_test.go:107: caller 0: work timed out after 900ms
+    check_test.go:107: caller 1: work timed out after 900ms
+    check_test.go:107: caller 2: work timed out after 900ms
     ... (all 20 callers fail identically)
-    check_test.go:129: caller 19: work timed out after 900ms
+    check_test.go:107: caller 19: work timed out after 900ms
 --- FAIL: TestConcurrentSafety (0.90s)
 FAIL
-FAIL	github.com/loia5tqd001/go-concurrency-exercises/27-heartbeats	1.035s
 ```
 
 `TestConcurrentSafety` uses `workUnits = 3`. Its flat deadline is `300ms * 3 = 900ms`. The healthy job takes `3 * 400ms = 1200ms`. The test therefore times out even without a stall.
@@ -102,7 +106,7 @@ All three failures have the same cause. They fail cleanly, with no hang, `syncte
 
 ## The fix
 
-```go {37-44,93,100}
+```go {37-44,87,92,93,100}
 package main
 
 import (
@@ -213,33 +217,19 @@ func WorkWithTimeout(workUnits int, stallAfter int, perPulseTimeout time.Duratio
 
 Design notes:
 
-- **Tie the pulse to real work progress.** `SimulateUnit` calls `checkIn` between a healthy unit's small time slices. The stalled path never calls `checkIn`.
-- A `checkIn` result of `false` stops a healthy unit early.
+- **Tie the pulse to real work progress.** `SimulateUnit` calls `checkIn` between healthy slices. A stalled unit never calls `checkIn`. Returning `false` stops a healthy unit early.
 - **Do not use an independent `time.Ticker` for the pulse.** It would keep sending even when the unit is stuck. The caller could never detect a stall.
 - **Use an unbuffered `hb`.** A heartbeat then means a receiver got the pulse immediately. This is a real liveness signal. The naive code needs a capacity-1 buffer only for its one startup pulse.
-- **Use `select` with `<-done` for every send.** `WorkWithTimeout` puts `defer` before `close(done)` on every return path. The worker may still be active. A blocked heartbeat or `res <- i` send would leak the worker.
+- **Use `select` with `<-done` for every send.** `WorkWithTimeout` uses `defer close(done)` so every exit stops `DoWork`. That prevents blocked heartbeat or result sends from leaking.
 - **Receive `heartbeat` as `case <-heartbeat:`.** `DoWork` never closes `heartbeat`. Only `results` gets `defer close`. The test suite also avoids `v, ok := <-heartbeat` and a `!ok` branch.
 - **Reset one shared timer on every heartbeat or result.** Use `Timer.Reset` on each activity. A healthy job resets it about every `workerPulseInterval`. A stalled unit stops resetting it.
 - **The timer fires about `perPulseTimeout` after the last event.** The exact call is `timer.Reset(perPulseTimeout)`.
-- **`Timer.Reset` is safe in Go 1.25.6.** Before Go 1.23, a fired timer needed `Stop` and a drain. In this version, `Reset` removes old values from `timer.C`.
-- The repo's `go.mod` selects Go 1.25.6.
+- **`Timer.Reset` is safe in Go 1.25.6.** Before Go 1.23, a fired timer needed `Stop` and a drain. In Go 1.25 (`go.mod`), `Reset` removes old values from `timer.C`.
 - **Keep work and watching in separate goroutines.** They communicate only through channels. The watcher only needs to know that pulses stopped, not why.
 
-**Verified:** `go build ./...`, `go vet ./...`, and `gofmt -l .` are clean. `go test -race -count=5 -v ./...` runs all three tests five times. They passed every time:
+All three tests pass cleanly under `go test -race`.
 
-```
-=== RUN   TestNoStallCompletesSuccessfully
---- PASS: TestNoStallCompletesSuccessfully (0.00s)
-=== RUN   TestStallDetectedPromptly
---- PASS: TestStallDetectedPromptly (0.00s)
-=== RUN   TestConcurrentSafety
---- PASS: TestConcurrentSafety (1.21s)
-... (repeated identically 4 more times)
-PASS
-ok  	scratch27heartbeats	7.749s
-```
-
-`TestNoStallCompletesSuccessfully` and `TestStallDetectedPromptly` use `synctest.Test`. Their `(0.00s)` times are real. The simulated 2s and 1.1s runs cost no wall-clock time.
+`TestNoStallCompletesSuccessfully` and `TestStallDetectedPromptly` use `synctest.Test`. The simulated 2s and 1.1s runs finish in `0.00s` under the fake clock.
 
 `TestConcurrentSafety` runs 20 callers under `-race`. It takes about 1.2s. This matches `workUnits=3 * UnitDuration=400ms` running mostly in parallel.
 
@@ -248,8 +238,6 @@ Here is the timing math for `TestStallDetectedPromptly`. `UnitDuration=400ms`, `
 The test bound is `stallStartsAt + perPulseTimeout + 2*workerPulseInterval = 1.3s`. The healthy run takes about `2s`. The stalled unit uses a `24h` `StallDuration`.
 
 The naive flat deadline is `perPulseTimeout*workUnits = 1.5s`. It is above the 1.3s stall bound, so `TestStallDetectedPromptly` fails. It is below the 2s healthy run, so `TestNoStallCompletesSuccessfully` also fails.
-
-The real `27-heartbeats/main.go` stayed unchanged during verification. Only the scratch copy received the fix.
 
 ## Alternative approach: a fresh `time.After` per iteration instead of one reused timer
 
@@ -284,7 +272,7 @@ This version is correct and easier to read. It has no `Reset` call on two branch
 
 The module uses `go 1.25.6`, so a `time.After` per loop does not leak. The garbage collector can reclaim the unused timer.
 
-The remaining difference is allocation. `timer.Reset` reuses one `runtime.timer`. `time.After` creates a timer for every heartbeat and result. The guide says `NewTimer` is not needed when `After` fits.
+The remaining difference is allocation. `timer.Reset` reuses one `runtime.timer`, while `time.After` creates a timer per event. The `time.After` doc notes that `NewTimer` is unnecessary when `After` fits.
 
 One call does not care. Many long-lived watchers do. Use the reused, `Reset`-based timer for hot paths.
 

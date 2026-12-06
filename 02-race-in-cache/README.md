@@ -12,7 +12,7 @@ goroutine B: Get("x") hit  ──▶ MoveToFront(e) ─┼─▶ same list node,
 goroutine C: Get("y") miss ──▶ cache["y"] = e ─┘   no lock → race
 ```
 
-Right now `Get` has no synchronization:
+Right now `Get` in [main.go](./main.go) has no synchronization:
 
 - **The map.** A miss writes `cache[key] = ...`. Another goroutine may
   read `cache[key]`. This can crash the program.
@@ -24,30 +24,39 @@ Right now `Get` has no synchronization:
 ## Your task
 
 Make `Get` safe for many goroutines. Do not change what callers see.
-Keep the same signatures:
+Keep the exported surface intact:
 
 ```go
+const CacheSize = 100
+type KeyStoreCacheLoader interface { Load(string) string }
+type Loader struct { DB *MockDB }
 func New(load KeyStoreCacheLoader) *KeyStoreCache
 func (k *KeyStoreCache) Get(key string) string
 ```
 
-- No data race on the map or the list.
-- The cache still holds at most `CacheSize` entries.
-- The cache still removes the least recently used entry.
-- Each key is loaded from the database at most once.
+- [check_test.go](./check_test.go) inspects `cache.cache` and
+  `cache.pages.Len()` directly. Keep those fields (`cache` and `pages`),
+  `CacheSize`, and `Loader` intact.
+- Remove every data race on the map and list. Hold the lock cleanly or
+  deduplicate concurrent misses on the same key.
+- Keep at most `CacheSize` entries and evict the least recently used
+  key when full.
+- Load each key from [mockdb.go](./mockdb.go) at most once under
+  [mockserver.go](./mockserver.go).
+- Finish the tests in under 30 seconds (under 5 seconds is better).
 
-Try to finish the test in under 30 seconds. Under 5 seconds is better.
 Hint: the database call is the slow part of `Get`.
 
 ## Test your solution
 
-Use `go test --race`. The `--race` flag may also appear as `-race`.
-
 ```
-go test --race
+go test
+go test -race
 ```
 
-No output means the test passed. A race prints something like this:
+The browser runner has no race detector. Run `go test -race` locally to
+verify there are no data races. A passing run prints `ok`, while a data
+race prints a warning like this:
 
 ```
 ==================

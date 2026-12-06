@@ -1,65 +1,48 @@
 # Bounded Pipeline with Backpressure
 
-`RunPipeline` should move items from a fast producer to a slow
-consumer. It should use a bounded channel. If the consumer falls
-behind, the producer must slow down. This is backpressure. Memory must
-not fill with unconsumed work.
+`RunPipeline` moves items from a fast producer to a slow consumer using
+a bounded channel. When the consumer falls behind, the producer must wait
+instead of filling memory with unconsumed work.
 
-Today, it does the opposite:
-
-```
-Today: producer races ahead, buffers the whole run in memory
-  produce(0) produce(1) ... produce(19)
-       │           │              │
-       ▼           ▼              ▼
-  []T{ all 20 items sitting in memory, consume(0) hasn't run yet }
-       │
-       ▼
-  consume(0) consume(1) ... consume(19)      (only now, one at a time)
-```
-
-Today, every `produce(i)` call finishes and stores its item before
-`consume` runs. The fast producer and slow consumer never meet.
-Nothing slows the producer. Memory grows with `itemCount`.
-
-`RunPipeline` does not know what an item is or what slow means. The
-caller defines both. `produce(i)` makes item `i` and returns it.
-`consume(item)` does the expensive work. In `main()` and the tests,
-`consume` uses `SlowConsume` (see `mockslowconsumer.go`). It sleeps
-50ms per item. `RunPipeline` never calls `SlowConsume`. It only moves
-values of type `T`.
-
-Your task is to rewrite `RunPipeline`. Production and consumption
-must run at the same time. Connect them with a small fixed buffer
-(e.g. size 2) instead of a slice:
+Today in [main.go](./main.go), it buffers every item into a slice first:
 
 ```
-Goal: a bounded channel makes the producer wait on the consumer
-  produce(i) ──▶ ch (small, fixed cap) ──▶ consume(item)
-   goroutine        buffered channel         range loop
-
-  Once cap(ch) items are buffered AND the consumer is mid-item,
-  the next  ch <- produce(i)  blocks until consume() drains one.
+Today: producer finishes all 20 items before consume(0) starts
+  produce(0) .. produce(19) ─▶ []T{all 20} ─▶ consume(...)
 ```
 
-Make the producer, consumer, and shutdown signal coordinate. Leave no
-send blocked when `RunPipeline` returns. Do not drop work by accident.
-The function signature must stay the same:
+Memory grows with `itemCount`, and the slow consumer never throttles the
+producer. Here the caller defines `consume` using `SlowConsume` in
+[mockslowconsumer.go](./mockslowconsumer.go) (50ms per item).
+
+## Your task
+
+Update `RunPipeline` in [main.go](./main.go) to pass all tests in
+[check_test.go](./check_test.go):
 
 ```go
 func RunPipeline[T any](itemCount int, produce func(i int) T, consume func(item T))
 ```
 
-Call `produce` and `consume` exactly once per item. Call `produce(i)`
-when item `i` is made. Call `consume` when the produced item is handed
-off. These calls may run on different goroutines. The test callbacks
-coordinate their own access, so `RunPipeline` does not need to.
+- Connect one producer goroutine and the consumer with a small bounded
+  channel (e.g. size 2). `maxAllowedGap` is `5`.
+- Keep `produce` and `consume` running concurrently. Do not buffer all
+  items in a slice first.
+- Close the channel after `produce` finishes item `itemCount - 1`, then
+  wait until `consume` finishes every item before returning.
+- Call `produce(i)` once for each `0..itemCount-1` and pass its result to
+  `consume` once.
+
+```
+Goal: a bounded channel throttles the producer
+  produce(i) ─▶ ch (fixed small cap) ─▶ consume(item)
+   goroutine     buffered channel         range loop
+  once ch is full, next ch <- blocks until consume drains one
+```
 
 ## Test your solution
 
-To complete this exercise, you must pass the tests:
-
 ```
 go test
-go test --race
+go test -race
 ```

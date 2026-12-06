@@ -1,14 +1,10 @@
-# Racing Fan-Out Work Against a Deadline - Suggested Solutions
+# Racing a Fan-Out Against a Deadline — Suggested Solutions
 
-> **Spoiler warning.** This file has full solutions for `32-fanout-deadline-race/`. Try the exercise first. Come back if you are stuck or want to compare approaches.
+> **Spoiler warning.** This file has full solutions for `32-fanout-deadline-race/`. Try the exercise first. Come back if you are stuck.
 
 ## The problem
 
-`Construct` calls four independent components at once: `basic`, `shipping`, `refund`, and `history`. Each writes to its own field in a shared `Result`. `Construct` waits for all four.
-
-None of the components takes a `ctx`. They represent synchronous work, such as a downstream call or a computation. They cannot notice cancellation after they start.
-
-The given code fans out correctly, but always waits for every component:
+`Construct` launches four components (`basic`, `shipping`, `refund`, and `history`) concurrently. Each writes its own field of `Result`, and none takes a `ctx`:
 
 ```go
 func Construct(ctx context.Context, basic, shipping, refund, history Component) (*Result, error) {
@@ -26,29 +22,27 @@ func Construct(ctx context.Context, basic, shipping, refund, history Component) 
 }
 ```
 
-When the deadline passes, `Construct` must return quickly with `ctx.Err()`. It must also return a `nil` `*Result`.
-
-It must not read `result` on the early-return path. Other components may still write to it. Keep the signature unchanged: `func Construct(ctx context.Context, basic, shipping, refund, history Component) (*Result, error)`.
+Return `&result, nil` when every writer finishes before `ctx`, or `nil, ctx.Err()` without touching `result` if `ctx` ends first.
 
 ## Why the naive version is wrong
 
-`wg.Wait()` waits for every component. The code accepts `ctx`, but never reads it.
-
-In the test, `history` takes 500ms and the caller allows 100ms. `Construct` still takes 500ms:
+`wg.Wait()` ignores `ctx`. In the stall test, `history` takes 500ms while `ctx` expires at 100ms, yet `Construct` waits 500ms:
 
 ```
 --- FAIL: TestConstructRespectsDeadlineWhenAComponentStalls (0.00s)
-    check_test.go:76: Construct returned no error; want an error from the 100ms deadline expiring (took 500ms)
+    check_test.go:81: Construct returned no error; want an error from the 100ms deadline expiring (took 500ms)
 ```
 
-`TestConstructReturnsAllFieldsWithAmpleDeadline` still passes. It uses a 2s deadline and 20ms components. Nothing times out.
+`TestConstructAlreadyExpiredContextWins` fails for the same reason. `TestConstructReturnsAllFieldsWithAmpleDeadline` passes on the 20ms happy path.
 
-A production fan-out has the same risk. It passes normal tests. A slow branch makes it miss the caller's deadline. The caller may already have timed out and moved on.
+## Approach 1: Check `ctx.Err()` first, then race `wg.Wait()` against `ctx.Done()`
 
-## Approach 1: Race `wg.Wait()` against `ctx.Done()`, and don't touch `result` on the losing branch
-
-```go {11,13,14,21}
+```go {2,3,15,17,18,26}
 func Construct(ctx context.Context, basic, shipping, refund, history Component) (*Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	var result Result
 	var wg sync.WaitGroup
 
@@ -75,19 +69,19 @@ func Construct(ctx context.Context, basic, shipping, refund, history Component) 
 
 How it works:
 
-- **You cannot use `wg.Wait()` in `select`.** It is not a channel operation.
-- **Use a helper goroutine.** It calls `wg.Wait()` and closes a `done` channel.
-- **Race `done` against `ctx.Done()`.** The first event wins.
-- **Return `nil` from the deadline branch.** Components may still write to `result`. Returning `&result` exposes unsynchronized writes.
-- **Different fields do not race with each other.** The writes are `.Basic`, `.Shipping`, `.Refund`, and `.History`. Go allows concurrent writes to separate fields.
-- **Reading is different.** A read must happen after all writes. `wg.Wait()` or an equivalent signal provides that order.
+- **Check `ctx.Err()` up front.** When `ctx` is already cancelled and components return instantly, both `done` and `ctx.Done()` become ready together. Without an early return, `select` picks randomly under parallel execution (`GOMAXPROCS > 1`), even though single-core browser runs can mask it.
+- **Bridge `wg.Wait()` with one goroutine.** You cannot `select` on `wg.Wait()`, so wait on `wg` and call `close(done)`.
+- **Return `nil` when `ctx.Done()` wins.** Background writers may still mutate `result`. Returning `&result` would expose a data race.
+- **Disjoint-field writes never race.** Writers only touch `.Basic`, `.Shipping`, `.Refund`, and `.History`, and `wg.Wait()` finishes before any read.
 
-## Approach 2: Skip the `WaitGroup` — let each component signal on a channel sized to exactly four
+## Approach 2: Skip the `WaitGroup` with a 4-slot buffered channel
 
-Approach 1 needs a helper because you cannot select on `wg.Wait()`. This version uses one shared channel. Each component sends one completion signal:
-
-```go {3,10,12,13,14}
+```go {2,3,7,14,16,17,18}
 func Construct(ctx context.Context, basic, shipping, refund, history Component) (*Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	var result Result
 	done := make(chan struct{}, 4)
 
@@ -107,56 +101,31 @@ func Construct(ctx context.Context, basic, shipping, refund, history Component) 
 }
 ```
 
-This version has no `sync.WaitGroup` and no helper goroutine. Each component signals directly. `Construct` counts four signals.
+Notice two details:
 
-Two details make it equivalent to Approach 1:
+- **Buffer `done` to 4.** Each background writer still sends once after `Construct` leaves on a timeout. An unbuffered channel would leak blocked writers under `synctest`.
+- **Check `ctx.Err()` before the loop**. Across four `select` iterations against fast workers, skipping that check fails `TestConstructAlreadyExpiredContextWins` almost every run.
+- **Tradeoff:** Approach 1 keeps the count in `sync.WaitGroup` and works well when component counts change. Approach 2 drops `sync` and the waiter goroutine, though the `4` buffer and loop bound must stay in sync.
 
-- **Buffer `done` to exactly 4.** This matches the `resCh` buffer of 1 in `31-serve-timeout-race`.
-- **Use the exact send count.** If the deadline wins, unfinished components still send later. An unbuffered channel would block them forever.
-- **Four receives create the same ordering as `close(done)`.** Each receive from `<-done` pairs with one `done <- struct{}{}` send. A send happens after its component writes its field.
-- **Read `result` after all four receives.** Then every write happens before the read. This gives the same order as `wg.Wait()`.
+All tests pass under `go test -race` for both approaches.
 
-Approach 1 uses the standard tool for waiting on a fixed group. It keeps the count inside `sync.WaitGroup`.
+## Why still-writing goroutines don't leak, and why `result` outlives `Construct`
 
-Approach 2 removes the helper goroutine and the `sync` import. It adds a hand-written count, `i < 4`. That count must match the number of `go func` statements.
+**Does returning early leak the component goroutines?** No. In Approach 1, each writer calls `wg.Done()` and exits, and the waiter closes `done` cleanly. In Approach 2, each writer drops its token into the size-4 buffer and exits.
 
-Add a fifth component later and Approach 1 needs one `wg.Add(4)` change. Approach 2 needs changes to the loop bound and buffer size.
-
-## Why the still-writing goroutines don't leak, and why `result` outlives `Construct`
-
-This section explains Approach 1. Approach 2 has the same ordering logic. It has no `wg` to move to the heap.
-
-This design raises two common questions. Two different mechanisms answer them.
-
-**Does early return leak the four component goroutines?** No. Each component calls `defer wg.Done(); result.X = component()`. It calls `wg.Done()` through `defer`. It does not block on a send. It finishes and exits.
-
-`Construct` stops waiting. It does not stop the components. This matches the `Serve` and `handler` relationship in the previous exercise.
-
-The `done` helper also exits. It waits for all components, then closes `done`. Closing a channel with no receiver is still valid.
-
-**Why does `result` remain alive after `Construct` returns?** Go's garbage collector uses reachability, not lexical scope.
-
-Each component closure captures `&result` through code such as `result.Basic = basic()`. A live goroutine keeps that value reachable.
-
-Escape analysis sees that `result` outlives `Construct`. It moves the value to the heap. Check it with `-gcflags="-m"`:
+**Why does `result` stay valid after `Construct` returns?** Go moves captured variables to the heap. Any live goroutine keeping an address reachable triggers heap allocation:
 
 ```
 $ go build -gcflags="-m" -o /dev/null ./32-fanout-deadline-race/ 2>&1 | grep "moved to heap"
-32-fanout-deadline-race/main.go:73:6: moved to heap: result
-32-fanout-deadline-race/main.go:74:6: moved to heap: wg
+32-fanout-deadline-race/main.go:45:6: moved to heap: result
+32-fanout-deadline-race/main.go:46:6: moved to heap: wg
 ```
 
-`wg` moves to the heap for the same reason. The `done` helper captures its address.
-
-Suppose each component returned its value through a channel. `Construct` could then build `result` after the receives. Nothing would capture its address, so it could stay on the stack.
-
-Capture an address in a goroutine, channel, or returned closure, and the value may outlive its function. Escape analysis then moves it to the heap.
+In Approach 1, both `result` and `wg` escape to the heap because background goroutines capture their addresses. In Approach 2, `result` escapes for the same reason, while no `WaitGroup` exists to allocate.
 
 ## Key takeaways
 
-- You cannot select on `wg.Wait()`. Use a helper goroutine and a `done` channel.
-- You can also skip `WaitGroup`. Buffer one channel to the exact sender count and count the receives.
-- Different-field writes are safe. Reading before all writes finish is not.
-- Return `nil` on the deadline path. Do not return a pointer while writers may still run.
-- Early return stops waiting. It does not stop the components.
-- Escape analysis moves captured values to the heap. Reachability keeps them alive.
+- Check `ctx.Err()` before racing when an already-cancelled `ctx` must deterministically win over fast work.
+- You cannot `select` on `wg.Wait()` directly; close a `done` channel or count exact sends on a buffered channel.
+- Returning early stops waiting, not the background writers, so return `nil` on the timeout path.
+- Escape analysis keeps `&result` alive on the heap until every writer finishes.

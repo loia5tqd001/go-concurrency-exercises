@@ -15,18 +15,19 @@ goal:
   2nd Ctrl-C ──▶ kill now
 ```
 
-`main` only calls `proc.Run()`. It does not handle SIGINT. The first
-Ctrl-C kills the program, and `proc.Stop()` never runs.
+`main` in [main.go](./main.go) only calls `proc.Run()` from
+[mockprocess.go](./mockprocess.go). It does not handle SIGINT, so the
+first Ctrl-C kills the program and `proc.Stop()` never runs.
 
 ## Your task
 
-Change `main` so that:
+Update `main` in [main.go](./main.go) to pass [check_test.go](./check_test.go):
 
 - On the first Ctrl-C, call `proc.Stop()`.
 - Keep the program running while `proc.Stop()` works.
 - On the second Ctrl-C, end the program at once.
 
-The mock `Stop()` never returns. Do not wait for it to finish.
+The mock `Stop()` never returns, so do not block `main` inside it.
 
 ## Test your solution
 

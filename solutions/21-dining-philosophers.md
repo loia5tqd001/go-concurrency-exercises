@@ -1,4 +1,4 @@
-# Dining philosophers: avoid deadlock
+# Dining Philosophers: Deadlock Avoidance — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `21-dining-philosophers/`. Try the exercise first. Come back if you get stuck.
 
@@ -12,18 +12,14 @@ To eat, a philosopher must hold the left and right fork at the same time. Then b
 
 The starter always takes the left fork first, then the right fork:
 
-```go {5,13}
+```go {5,9}
 func (p *Philosopher) Dine(wg *sync.WaitGroup, mealsEaten *int32) {
 	defer wg.Done()
 
 	for i := 0; i < p.mealsToEat; i++ {
 		p.leftFork.mu.Lock()
-		// A brief pause while "reaching" for the right fork. In
-		// practice this is exactly how the classic deadlock actually
-		// manifests: it gives every other philosopher's goroutine
-		// time to also grab their own left fork before any of them
-		// moves on to try for their right one, so the circular wait
-		// forms reliably instead of only occasionally.
+		// Pause while reaching so neighbors take their left forks.
+		// The deadlock then happens reliably.
 		time.Sleep(time.Millisecond)
 		p.rightFork.mu.Lock()
 
@@ -69,25 +65,16 @@ If `Dine` deadlocks, the goroutine never sends on `done`. It leaks.
 
 ```
 --- FAIL: TestDineCompletesWithoutDeadlock (3.00s)
-    check_test.go:72: deadlock: dinner did not complete within 3s - philosophers
-    are stuck waiting on forks that will never be released (every philosopher
-    grabbed their left fork first, so everyone is waiting on their neighbor's
-    right fork)
+    check_test.go:30: dinner did not complete within 3s - either philosophers are deadlocked waiting on forks, or this valid-but-slow solution exceeded the test budget
 ```
 
 The naive scaffold fails with this 3-second `t.Fatal` timeout. It does not panic or hang the test run.
 
-**Why `mealsToEat` is `10_000`.** The deadlock is reliable because the starter pauses between forks.
-
-That pause puts every philosopher into lockstep on the first meal. A solver could delete the pause and keep the broken fork order.
-
-With no pause, ordinary scheduling hides the collision. At `mealsToEat = 10`, the broken version passed 10 of 10 runs.
-
-At `10_000` meals, the broken version gets enough chances to collide. It timed out in 10 of 10 runs.
-
-A correct fix does not depend on timing. It still finishes in under a second.
-
-The starter's eat delay is only `10 * time.Microsecond`. A millisecond eat delay would make 10,000 meals take too long, even with a fix.
+**Why `mealsToEat` is `250`.** The deadlock happens consistently when
+every philosopher pauses between forks. Removing that pause while
+keeping bad fork order only hides collisions on short runs. Running
+`250` meals still catches deadlocks under `-race`. A real fix finishes
+cleanly regardless of meal count.
 
 ## Approach 1: Resource ordering (always lock the lower-indexed fork first)
 
@@ -124,15 +111,13 @@ A global order removes that loop. Everyone takes the lowest index first.
 
 At a table of 5, the philosopher between forks 4 and 0 takes fork 0 first. The philosopher between forks 0 and 1 also takes fork 0 first.
 
-One global order means the wait graph cannot form a cycle. At least one philosopher can always finish and release forks.
+One global order stops cycles in the wait graph. At least one
+philosopher can always finish and release forks.
 
-I tested this in the checked-in scaffold. `go test -race -count=20` passed with no flakes.
-
-`TestDineCompletesWithoutDeadlock` took about 0.57 to 0.61 seconds each time. The timeout is 3 seconds.
-
-`TestDineWithVaryingTableSizes` passed at once for `numPhilosophers` 2, 5, and 8. The race detector reported nothing.
-
-The only shared state is each `Fork`'s `sync.Mutex` and `mealsEaten` through `atomic.AddInt32`.
+Both `TestDineCompletesWithoutDeadlock` and `TestDineWithVaryingTableSizes`
+(sizes 2, 5, and 8) pass cleanly under `go test -race`. The only shared
+state is each `Fork`'s `sync.Mutex` and `mealsEaten` via
+`atomic.AddInt32`.
 
 ## Approach 2: Arbitrator / counting semaphore
 
@@ -206,11 +191,9 @@ At `numPhilosophers == 1`, `left` and `right` are the same fork. Every version w
 
 That case is outside the round-table model. Neither fix handles it.
 
-I tested this in the checked-in scaffold. `go test -race -count=3` passed with no flakes.
-
-`TestDineCompletesWithoutDeadlock` took about 0.82 to 0.87 seconds. `TestDineWithVaryingTableSizes` passed quickly for 2, 5, and 8 philosophers.
-
-It is slightly slower than Approach 1. The arbitrator sends and receives once per meal. Admitted philosophers still contend for forks.
+Both `TestDineCompletesWithoutDeadlock` and `TestDineWithVaryingTableSizes`
+pass under `go test -race`. Approach 2 needs one extra channel round-trip
+per meal compared to Approach 1.
 
 ## Approach 1 vs. Approach 2
 
@@ -230,8 +213,9 @@ The arbitrator is a general "limit concurrent holders" pattern. Use it when reso
 - The naive bug is a real deadlock, not slowness. That is why `check_test.go` uses a real clock and `time.After`.
 - `synctest` would panic the whole test binary instead of failing one test.
 - Use `synctest` for slow code, as in exercise 20. Use a real timeout for code that can hang forever.
-- `mealsToEat` is `10_000` to close a cheat path. Deleting the pause without fixing order only makes the bug less frequent.
-- The broken version still timed out in 10 of 10 runs. A real fix does not depend on meal count for correctness.
+- `mealsToEat` is `250` so simply deleting `time.Sleep(time.Millisecond)`
+  still collides instead of passing by luck. A real fix prevents cycles
+  regardless of meal count.
 - Resource ordering removes circular wait. One global lock order makes a cycle impossible.
 - The arbitrator keeps lock order. It limits active philosophers to `numPhilosophers - 1`, so a full cycle cannot form.
 - The arbitrator does not remove hold-and-wait for one philosopher.

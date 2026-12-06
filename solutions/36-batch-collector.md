@@ -1,4 +1,4 @@
-# Batch Collector: A Reusable Batcher With Deadlines and Shutdown — Suggested Solution
+# Batch Collector: A Reusable Batcher With a Deadline and a Real Shutdown — Suggested Solutions
 
 > **Spoiler warning.** Try the exercise first. Come back if you are stuck.
 
@@ -31,7 +31,7 @@ happens:
 
 ```
 === RUN   TestCollectorFiresOnMaxBatchSize
-    check_test.go:106: fn ran 5 time(s), want exactly 1
+    check_test.go:95: fn ran 5 time(s), want exactly 1
 --- FAIL: TestCollectorFiresOnMaxBatchSize (0.00s)
 ```
 
@@ -40,16 +40,16 @@ batch to wait for. It shows the same one-call-per-request symptom:
 
 ```
 === RUN   TestCollectorFiresOnMaxWaitWithPartialBatch
-    check_test.go:135: fn ran 2 time(s), want exactly 1
+    check_test.go:122: fn ran 2 time(s), want exactly 1
 --- FAIL: TestCollectorFiresOnMaxWaitWithPartialBatch (0.00s)
 ```
 
 `Close` does not set anything that `Add` checks. A request can arrive
-after `Close` returns and still go through.
+after `Close` returns and still go through:
 
 ```
 === RUN   TestCollectorCloseRejectsSubsequentAdds
-    check_test.go:272: Add after Close: got err <nil>, want collector: closed
+    check_test.go:241: Add after Close: got err <nil>, want collector: closed
 --- FAIL: TestCollectorCloseRejectsSubsequentAdds (0.00s)
 ```
 
@@ -133,7 +133,7 @@ the first request.
 
 ### detach: the one gate shared by all three triggers
 
-```go {6,9}
+```go {6,9,13,16}
 // detach marks b as fired - idempotent, only the first caller (from
 // whichever trigger: count reached, deadline, or Close) ever gets
 // true back - and detaches it from c.batch if it's still current.
@@ -219,15 +219,14 @@ unrelated batch.
 
 ```
 batch A opens, timer armed for 50ms
-batch A fires by COUNT after only 5ms - c.batch is now nil, batch B opens
-                                                     │
-                        (batch B fires too, batch C opens)
-                                                     │
-        45ms later, batch A's stale timer finally fires - acquires c.mu
-                                                     │
-              detach(A): A.fired is already true → returns false, does
-              nothing - crucially, does NOT touch c.batch, which is
-              now batch C's problem entirely
+batch A fires by COUNT after 5ms ─▶ c.batch = nil, batch B opens
+                                      │
+           (batch B fires too, batch C opens)
+                                      │
+45ms later, batch A's stale timer fires and acquires c.mu
+                                      │
+detach(A): A.fired is already true ─▶ returns false cleanly;
+does NOT clear c.batch, which now belongs to batch C
 ```
 
 Without `c.batch == b`, a stale callback could set `c.batch = nil`.
@@ -313,56 +312,27 @@ goroutine A (fires batch b): detach(b) under lock → b.fired=true,
                       startExecute's Add(1))
                                      │
 goroutine B (Close): LOCK → sees c.batch == nil → UNLOCK
-                         → inflight.Wait() → counter is 0 right now →
+                         → inflight.Wait() → counter is 0 now →
                            returns immediately, Close returns nil
                                      │
                      A resumes, calls inflight.Add(1) - too late,
-                     Close already told its caller everything was done
+                     Close told its caller everything finished
 ```
 
-**Verified**: I forced this race with many concurrent `Add` calls and a
-concurrent `Close`. Repeated `-race` runs catch it as
-`sync.WaitGroup` misuse. It is not a hang or a wrong value. `-race`
-reports a race on an internal WaitGroup field:
+Repeated `go test -race` runs catch this as `sync.WaitGroup` misuse rather
+than a hang or wrong value. `-race` reports a race on an internal
+`WaitGroup` field inside `TestCollectorCloseConcurrentWithAdd`.
 
-```
-WARNING: DATA RACE
-Write at 0x00c0003ac078 by goroutine 118:
-  (*Collector).Close.func1()
-      main.go:162 +0x38
+It may happen rarely on casual runs. Keeping `c.inflight.Add(1)` inside
+`detach` under `c.mu` is critical. The mutex orders every `Add(1)`
+before `Close` sees `c.batch == nil` and calls `Wait()`.
 
-Previous read at 0x00c0003ac078 by goroutine 90:
-  (*Collector).startExecute()
-      main.go:121 +0x38
-  (*Collector).Add()
---- FAIL: TestCollectorCloseConcurrentWithAdd (0.00s)
-```
+## Why a short `MaxWait` can split a batch
 
-It reproduced about once in 100 runs with `-count=100 -race`. It can
-pass a casual `go test -race` run and still be wrong.
-`TestCollectorCloseConcurrentWithAdd` exists to catch it. The fix is to
-keep `c.inflight.Add(1)` inside `detach`, under `c.mu`. Then `Add(1)`
-happens before any `Close` critical section that can reach `Wait()`.
-The mutex orders the two.
-
-## A short `MaxWait` can split one intended batch into several
-
-An early version of
-`TestCollectorNeverDoubleFiresWhenCountAndWaitRace` used `MaxWait` of
-1ms. Several goroutines raced to fill one batch. The test asserted that
-`fn` ran exactly once. It failed often. The cause was not a double
-fire. A 1ms deadline can be shorter than the time several goroutines
-need to get scheduled. The first request's batch can fire by itself.
-The next request then opens a separate batch. Two single-request
-batches are valid. The test assumed all requests would share one batch.
-That assumption was wrong for the timing.
-
-Replace the exact-one-call check with a check that a real double fire
-would fail. Add the number of requests processed across all `fn` calls.
-Check that it equals the number submitted. A double fire counts one
-request's batch twice. A valid split into small batches still processes
-each request once. This check does not care how many batches the race
-creates.
+With a 1ms `MaxWait`, scheduler delays can split concurrent callers. The
+first request may fire as its own partial batch. Splitting into smaller
+batches is fine. `TestCollectorNeverDoubleFiresWhenCountAndWaitRace` sums
+processed requests and checks `total == 2`, so double fires still fail.
 
 ## Contrast with 35 (singleflight)
 
@@ -385,7 +355,7 @@ long-lived goroutine ownership of the batch. Send every trigger as a
 channel message. A new request, the deadline, and `Close` all use a
 message instead of a lock.
 
-```go
+```go {28,30,53,55,71}
 type request struct {
 	value int
 	reply chan Result
@@ -479,13 +449,11 @@ costs:
   disable the `<-deadline` case. Otherwise, a stale channel can fire
   into a new batch. This is the same stale-timer hazard as the mutex
   version.
-- `Close` must still handle `ctx`. It limits the wait, not `fn`'s
-  runtime. This was omitted above for brevity. The shape is the same:
-  race `inflight.Wait()` against `ctx.Done()`. Here the `c.stop` case
-  triggers it.
-- One extra goroutine, `run`, lives for the Collector's lifetime.
-  `Close` must not return until `run` has exited. Otherwise, this repo's
-  no-goroutine-leak rule fails.
+- `Close` must handle `ctx` cleanly under concurrent or repeated calls.
+  Guard `c.stop <- reply` with `select` over `<-c.done`. Share a
+  `WaitGroup` across callers so extra calls never block after `run` exits.
+- One extra goroutine, `run`, lives while the `Collector` is open and
+  exits when `Close` stops it.
 
 Neither design is clearly simpler. The mutex version uses one
 flag-and-lock rule in three call sites. The channel version uses one

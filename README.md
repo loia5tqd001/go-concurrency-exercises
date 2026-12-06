@@ -3,9 +3,10 @@
 ## How to take this challenge
 
 1. _Only edit `main.go`_ to solve the problem. Do not change other files.
-2. If you find a `*_test.go` file, run `go test` to check your answer.
+2. Run `go test -race` in the exercise folder to check your answer.
 3. Want help or a comparison? [`solutions/`](solutions/) has a worked answer for every exercise. These contain spoilers.
 
+<!-- WEB:HOME-START -->
 ## Overview
 
 **Difficulty:** ![warm-up](https://img.shields.io/badge/-warm--up-lightgrey) &nbsp;![easy](https://img.shields.io/badge/-easy-brightgreen) &nbsp;![medium](https://img.shields.io/badge/-medium-blue) &nbsp;![hard](https://img.shields.io/badge/-hard-orange) &nbsp;![extreme](https://img.shields.io/badge/-extreme-red)
@@ -32,10 +33,10 @@ letter suffix. They do not renumber later exercises.
 | 2   | [Race in an LRU Cache](./02-race-in-cache)                                                     |     ![medium](https://img.shields.io/badge/-medium-blue)     | `mutex` `data-race` `lru-cache`                         |
 | 3   | [Limit Service Time for Free-tier Users](./03-limit-service-time)                              |     ![medium](https://img.shields.io/badge/-medium-blue)     | `context` `mutex` `rate-limiting`                       |
 | 4   | [Graceful SIGINT Killing](./04-graceful-sigint)                                                |   ![easy](https://img.shields.io/badge/-easy-brightgreen)    | `signals` `select` `graceful-shutdown`                  |
-| 5   | [Clean Inactive Sessions to Prevent Memory Overflow](./05-session-cleaner)                     |      ![hard](https://img.shields.io/badge/-hard-orange)      | `mutex` `ticker` `background-worker`                    |
-| 6   | [Fan-Out, Fan-In: Concurrent Thumbnail Generation](./06-fan-out-fan-in)                        |     ![medium](https://img.shields.io/badge/-medium-blue)     | `worker-pool` `fan-out-fan-in` `channels`               |
+| 5   | [Clean Inactive Sessions to Prevent Memory Overflow](./05-session-cleaner)                     |      ![hard](https://img.shields.io/badge/-hard-orange)      | `mutex` `timer`                                         |
+| 6   | [Fan-Out, Fan-In: Concurrent Thumbnail Generation](./06-fan-out-fan-in)                        |     ![medium](https://img.shields.io/badge/-medium-blue)     | `fan-out-fan-in` `channels`                             |
 | 7   | [Or-Done Channel: Stopping a Monitoring Feed Cleanly](./07-or-done-channel)                    |     ![medium](https://img.shields.io/badge/-medium-blue)     | `done-channel` `channels` `goroutine-leak`              |
-| 8   | [Pipeline: Multi-Stage Number Processing](./08-pipeline)                                       |     ![medium](https://img.shields.io/badge/-medium-blue)     | `pipeline` `channels` `context`                         |
+| 8   | [Pipeline: Multi-Stage Number Processing](./08-pipeline)                                       |     ![medium](https://img.shields.io/badge/-medium-blue)     | `pipeline` `channels`                                   |
 | 9   | [Context Cancellation & Propagation](./09-context-cancellation)                                |   ![easy](https://img.shields.io/badge/-easy-brightgreen)    | `context` `cancellation`                                |
 | 10  | [Semaphore: Bounding Parallelism Against a Rate-Limited API](./10-semaphore)                   |     ![medium](https://img.shields.io/badge/-medium-blue)     | `semaphore` `rate-limiting` `worker-pool`               |
 | 11  | [Worker Pool: Batch Job Processor with Partial Failures](./11-worker-pool)                     |     ![medium](https://img.shields.io/badge/-medium-blue)     | `worker-pool` `channels`                                |
@@ -49,11 +50,11 @@ letter suffix. They do not renumber later exercises.
 | 17  | [Future/Promise Pattern: Async, Memoized Computation](./17-future-promise)                     |      ![hard](https://img.shields.io/badge/-hard-orange)      | `future-promise` `channels` `sync.once` `memoization`   |
 | 18  | [Bounded Pipeline with Backpressure](./18-bounded-pipeline-backpressure)                       |     ![medium](https://img.shields.io/badge/-medium-blue)     | `backpressure` `pipeline` `channels` `generics`          |
 | 19  | [Actor Model: A Bank Account with No Locks](./19-actor-model)                                  |      ![hard](https://img.shields.io/badge/-hard-orange)      | `actor-model` `mutex-free`                              |
-| 20  | [Concurrent Map-Reduce: Parallel Word Count](./20-concurrent-map-reduce)                       |     ![medium](https://img.shields.io/badge/-medium-blue)     | `map-reduce` `fan-out-fan-in` `mutex`                   |
+| 20  | [Concurrent Map-Reduce: Parallel Word Count](./20-concurrent-map-reduce)                       |     ![medium](https://img.shields.io/badge/-medium-blue)     | `map-reduce` `fan-out-fan-in`                           |
 | 21  | [Dining Philosophers: Deadlock Avoidance](./21-dining-philosophers)                            |      ![hard](https://img.shields.io/badge/-hard-orange)      | `deadlock` `mutex`                                      |
 | 22  | [Circuit Breaker: Protecting a Flaky Payment Gateway](./22-circuit-breaker)                    |      ![hard](https://img.shields.io/badge/-hard-orange)      | `circuit-breaker` `state-machine` `mutex`               |
 | 23  | [Sharded Concurrent Cache: Reducing Lock Contention](./23-sharded-cache)                       |     ![medium](https://img.shields.io/badge/-medium-blue)     | `sharding` `mutex` `hashing`                            |
-| 24  | [Priority Worker Pool: Weighted Scheduling](./24-priority-worker-pool)                         |      ![hard](https://img.shields.io/badge/-hard-orange)      | `priority-queue` `container/heap` `sync.cond`           |
+| 24  | [Priority Worker Pool: Priority Scheduling](./24-priority-worker-pool)                         |      ![hard](https://img.shields.io/badge/-hard-orange)      | `priority-queue` `container/heap` `sync.cond`           |
 | 25  | [Graceful Multi-Stage Shutdown](./25-graceful-multistage-shutdown)                             |     ![medium](https://img.shields.io/badge/-medium-blue)     | `graceful-shutdown` `worker-pool` `sync.waitgroup`      |
 | 26  | [Pipeline Error Handling: Result Values Instead of Aborting](./26-pipeline-error-handling)     |     ![medium](https://img.shields.io/badge/-medium-blue)     | `pipeline` `error-handling` `result-type`               |
 | 27  | [Heartbeats: Detecting a Stalled Worker Before It's Too Late](./27-heartbeats)                 |     ![medium](https://img.shields.io/badge/-medium-blue)     | `heartbeats` `select` `timeout`                         |
@@ -97,7 +98,7 @@ at-scale patterns together.
 | [01](01-producer-consumer)    | Channels, goroutines                            |
 | [04](04-graceful-sigint)      | `select`, signals                               |
 | [03](03-limit-service-time)   | `context`, `sync.Mutex`                         |
-| [05](05-session-cleaner)      | `sync.Mutex`, `time.Ticker`, background workers |
+| [05](05-session-cleaner)      | `sync.Mutex`, `time.Timer`                      |
 | [10](10-semaphore)            | Channel-as-semaphore                            |
 | [17](17-future-promise)       | Channel as async result holder                  |
 | [16](16-errgroup-failfast)    | `sync.Once`, `sync.WaitGroup`                   |
@@ -250,7 +251,6 @@ no real case can run at that moment.
 | --------------------- | --------- |
 | `actor-model`         | [19](./19-actor-model) |
 | `atomic`              | [38](./38-settle-once) |
-| `background-worker`   | [05](./05-session-cleaner) |
 | `backpressure`        | [18](./18-bounded-pipeline-backpressure) |
 | `batching`            | [36](./36-batch-collector) |
 | `bridge-pattern`      | [13](./13-channel-of-channels) |
@@ -259,7 +259,7 @@ no real case can run at that moment.
 | `circuit-breaker`     | [22](./22-circuit-breaker) |
 | `compare-and-swap`    | [38](./38-settle-once) |
 | `container/heap`      | [24](./24-priority-worker-pool), [33](./33-load-balancer), [33b](./33b-load-balancer-nonblocking-dispatch) |
-| `context`             | [03](./03-limit-service-time), [08](./08-pipeline), [09](./09-context-cancellation), [16b](./16b-errgroup-withcontext), [31](./31-serve-timeout-race), [32](./32-fanout-deadline-race), [36](./36-batch-collector) |
+| `context`             | [03](./03-limit-service-time), [09](./09-context-cancellation), [16b](./16b-errgroup-withcontext), [31](./31-serve-timeout-race), [32](./32-fanout-deadline-race), [36](./36-batch-collector) |
 | `data-race`           | [02](./02-race-in-cache) |
 | `deadline`            | [31](./31-serve-timeout-race), [32](./32-fanout-deadline-race) |
 | `deadlock`            | [21](./21-dining-philosophers) |
@@ -281,7 +281,7 @@ no real case can run at that moment.
 | `lru-cache`           | [02](./02-race-in-cache) |
 | `map-reduce`          | [20](./20-concurrent-map-reduce) |
 | `memoization`         | [17](./17-future-promise) |
-| `mutex`               | [02](./02-race-in-cache), [03](./03-limit-service-time), [05](./05-session-cleaner), [12](./12-pub-sub), [20](./20-concurrent-map-reduce), [21](./21-dining-philosophers), [22](./22-circuit-breaker), [23](./23-sharded-cache), [35](./35-singleflight), [36](./36-batch-collector) |
+| `mutex`               | [02](./02-race-in-cache), [03](./03-limit-service-time), [05](./05-session-cleaner), [12](./12-pub-sub), [21](./21-dining-philosophers), [22](./22-circuit-breaker), [23](./23-sharded-cache), [35](./35-singleflight), [36](./36-batch-collector) |
 | `mutex-free`          | [19](./19-actor-model), [38](./38-settle-once) |
 | `nil-channel`         | [33b](./33b-load-balancer-nonblocking-dispatch) |
 | `or-channel`          | [15](./15-or-channel-combinator) |
@@ -307,10 +307,10 @@ no real case can run at that moment.
 | `sync.rwmutex`        | [37](./37-safe-pool-shutdown) |
 | `sync.waitgroup`      | [25](./25-graceful-multistage-shutdown), [32](./32-fanout-deadline-race), [35](./35-singleflight), [36](./36-batch-collector), [37](./37-safe-pool-shutdown) |
 | `tee-channel`         | [14](./14-tee-channel), [14b](./14b-tee-channel-independent-close) |
-| `ticker`              | [00](./00-limit-crawler), [05](./05-session-cleaner) |
+| `ticker`              | [00](./00-limit-crawler) |
 | `timeout`             | [27](./27-heartbeats) |
-| `timer`               | [36](./36-batch-collector) |
-| `worker-pool`         | [06](./06-fan-out-fan-in), [10](./10-semaphore), [11](./11-worker-pool), [16](./16-errgroup-failfast), [25](./25-graceful-multistage-shutdown), [33](./33-load-balancer), [37](./37-safe-pool-shutdown), [39](./39-load-shedding) |
+| `timer`               | [05](./05-session-cleaner), [36](./36-batch-collector) |
+| `worker-pool`         | [10](./10-semaphore), [11](./11-worker-pool), [16](./16-errgroup-failfast), [25](./25-graceful-multistage-shutdown), [33](./33-load-balancer), [37](./37-safe-pool-shutdown), [39](./39-load-shedding) |
 <!-- END GENERATED topic-index -->
 
 ## Credit

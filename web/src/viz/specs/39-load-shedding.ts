@@ -107,6 +107,7 @@ function model(today: boolean): Model {
         pos: [3, 1],
         count: K.workers.value,
         spawned: true,
+        resident: !today,
         program: function* () {
           yield* range(
             "jobs",
@@ -144,7 +145,7 @@ function model(today: boolean): Model {
     clock: { unit: "ms", budget: { at: K.deadline.value, label: "deadline" } },
     expect: today
       ? { outcome: "leak", t: K.deadline.value, tests: { fast: "fail" } }
-      : { outcome: "leak", t: 0, tests: { fast: "pass" } },
+      : { outcome: "parked", t: 0, tests: { fast: "pass" } },
     until: today ? undefined : 0,
     code: today
       ? {
@@ -168,7 +169,7 @@ function model(today: boolean): Model {
 export default defineViz({
   schema: 3,
   exercise: "39-load-shedding",
-  diagrams: { today: "fnv1a:cde11b70", goal: "fnv1a:cde11b70" },
+  diagrams: { today: "fnv1a:aac089d4", goal: "fnv1a:aac089d4" },
   constants: K,
   scenes: [
     {

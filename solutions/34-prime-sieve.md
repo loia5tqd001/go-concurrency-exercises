@@ -1,4 +1,4 @@
-# Concurrent Prime Sieve: A Growing Pipeline That Must Shut Down — Suggested Solutions
+# Concurrent Prime Sieve: A Growing Pipeline That Must Learn to Shut Down — Suggested Solutions
 
 > **Spoiler warning.** This file has a full solution for `34-prime-sieve/`.
 > Try the exercise first. Come back if you are stuck or want to compare
@@ -58,9 +58,9 @@ pipeline that nobody reads.
 
 ```
 --- FAIL: TestPrimesDoesNotLeakGoroutines
-    check_test.go:100: goroutine count went from 13 to 64 after Primes(50)
-    returned (want it back near 13) - looks like the generate/filter chain
-    was never told to stop and is still running in the background
+    check_test.go:79: goroutine count went from 13 to 64 after
+    Primes(50) returned (want it back near 13) - looks like the
+    generate/filter chain was never told to stop
 ```
 
 `TestPrimesReturnsCorrectPrimes` still passes with the naive version.
@@ -99,7 +99,7 @@ way, it exits.
 
 This is the same or-done idiom as exercise 07. Here it applies to a
 chain whose depth is not known until runtime. The chain does not need to
-know its length. It does not need an orderly shutdown. Every stage
+know its length. It does not need stage-by-stage shutdown. Every stage
 watches `done`. Closing it once stops all stages together. This works
 no matter how many `filter`s were added before the n-th prime.
 

@@ -204,7 +204,7 @@ export default defineViz({
   schema: 3,
   exercise: "28-replicated-requests",
   // The Today fence draws r(nil); the Goal fence draws r(stop).
-  diagrams: { today: "fnv1a:fa29664c", goal: "fnv1a:2d888749" },
+  diagrams: { today: "fnv1a:5b4bcc57", goal: "fnv1a:3438f791" },
   constants: K,
   scenes: [
     {

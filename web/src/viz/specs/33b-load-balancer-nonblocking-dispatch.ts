@@ -89,7 +89,7 @@ function fixHeap(order: number[], pending: readonly number[], changed: number): 
   return next;
 }
 
-function workerNodes(): Record<string, NodeDef> {
+function workerNodes(resident = false): Record<string, NodeDef> {
   const nodes: Record<string, NodeDef> = {
     worker: goroutine({
       label: "worker",
@@ -97,6 +97,7 @@ function workerNodes(): Record<string, NodeDef> {
       count: W,
       base: 1,
       spawned: true,
+      resident,
       tone: 1,
       program: function* ({ i }) {
         let req = yield recv(inbox(i));
@@ -188,6 +189,7 @@ function fixedBalance(showInternals: boolean): NodeDef {
     label: "Balance",
     pos: [2, 0],
     spawned: true,
+    resident: true,
     program: function* () {
       const backlog: Value[] = [];
       const pending = Array<number>(W).fill(0);
@@ -310,7 +312,7 @@ function scaffoldNodes(): Record<string, NodeDef> {
     ...workerNodes(),
     result: channel({ label: "result", pos: [4, 2], cap: 1 }),
     done: channel({ label: "done", pos: [3, 3], cap: 0 }),
-    timeout: timer({ label: "time.After", pos: [1, 1], after: K.sendTimeoutS.value * 1000 }),
+    timeout: timer({ label: "After", pos: [1, 1], after: K.sendTimeoutS.value * 1000 }),
     wg: waitgroup({ label: "wg", pos: [1, 2] }),
     pool: slice({ label: "pool", pos: [2, 2], size: W }),
   };
@@ -324,7 +326,7 @@ function fixedNodes(showInternals: boolean): Record<string, NodeDef> {
     balance: fixedBalance(showInternals),
     queue: fact({ label: "queue", pos: [2, 1], value: 0 }),
     pool: slice({ label: "pool", pos: [2, 2], size: W }),
-    ...workerNodes(),
+    ...workerNodes(true),
     result: channel({ label: "result", pos: [4, 2], cap: 1 }),
     done: channel({ label: "done", pos: [3, 3], cap: 0 }),
     wg: waitgroup({ label: "wg", pos: [1, 2] }),
@@ -338,7 +340,7 @@ function fixedNodes(showInternals: boolean): Record<string, NodeDef> {
 const todayInsight =
   "The first three sends reach idle Workers. The fourth send targets a busy Worker. It blocks outside the select. The Workers finish at 5 ms and block on done. Balance cannot receive done.";
 const goalInsight =
-  "Every request enters Balance's queue. The select keeps receiving new work and done reports. A busy Worker cannot freeze the pool. The test returns after all submitters get results. Balance and Workers remain alive. The run ends as a leak because the test leaves them running, not because the fix failed.";
+  "Every request enters Balance's queue. The select keeps receiving new work and done reports. A busy Worker cannot freeze the pool. The test returns after all submitters get results. Balance and Workers stay parked for more work.";
 
 export default defineViz({
   schema: 3,
@@ -400,7 +402,7 @@ export default defineViz({
         ],
         tests,
         clock: { unit: "ms" },
-        expect: { outcome: "leak", t: (N / W) * K.workMs.value, tests: { queues: "pass" } },
+        expect: { outcome: "parked", t: (N / W) * K.workMs.value, tests: { queues: "pass" } },
       },
     },
     {
@@ -412,7 +414,7 @@ export default defineViz({
       model: {
         nodes: fixedNodes(true),
         insight:
-          "With an empty backlog, dispatch stays nil, so that select case is disabled. When backlog has an item, Balance peeks pool[0] and enables the send. A done report can still wake the select first. The run ends as a leak because the test leaves Balance and Workers running.",
+          "With an empty backlog, dispatch stays nil, so that select case is disabled. When backlog has an item, Balance peeks pool[0] and enables the send. A done report can still wake the select first. Balance and Workers stay parked for more work.",
         stops: [
           {
             when: { op: "set", node: "queue", nth: 2 },
@@ -430,7 +432,7 @@ export default defineViz({
         tests,
         clock: { unit: "ms" },
         code: { file: "solution", text: solutionCode },
-        expect: { outcome: "leak", t: (N / W) * K.workMs.value, tests: { queues: "pass" } },
+        expect: { outcome: "parked", t: (N / W) * K.workMs.value, tests: { queues: "pass" } },
       },
     },
     {
@@ -442,7 +444,7 @@ export default defineViz({
       model: {
         nodes: fixedNodes(true),
         insight:
-          "A successful dispatch increments the chosen Worker's pending count. It calls heap.Fix. A done report decrements the count and calls the same function. pool[0] stays the least-loaded Worker. The final leak happens because the pool stays alive after the test ends. No request is blocked.",
+          "A successful dispatch increments the chosen Worker's pending count. It calls heap.Fix. A done report decrements the count and calls the same function. pool[0] stays the least-loaded Worker. No request blocks, and the pool stays parked for new work.",
         stops: [
           {
             when: { op: "put", node: "pool", nth: 4 },
@@ -456,7 +458,7 @@ export default defineViz({
         tests,
         clock: { unit: "ms" },
         code: { file: "solution", text: solutionCode },
-        expect: { outcome: "leak", t: (N / W) * K.workMs.value, tests: { queues: "pass" } },
+        expect: { outcome: "parked", t: (N / W) * K.workMs.value, tests: { queues: "pass" } },
       },
     },
   ],

@@ -1,61 +1,70 @@
 # Clean Inactive Sessions to Prevent Memory Overflow
 
-`SessionManager` stores sessions in a plain map. It does not use a
-lock. It also never removes old sessions. The map keeps growing until
-the process runs out of memory:
+`SessionManager` in [main.go](./main.go) stores sessions in a plain map.
+It uses no lock and never removes old sessions. The map keeps growing
+until the process runs out of memory:
 
 ```
-today: CreateSession/UpdateSessionData ──▶ sessions[id] = {data}
-                                                  │
-                                 nothing ever deletes it
-                                                  │
-                                                  ▼
-                                 map only grows ──▶ OOM
+today: Create/Update ─▶ sessions[id] = {data}
+                             │
+                nothing ever deletes it
+                             │
+                             ▼
+                map only grows ──▶ OOM
 
-goal:  CreateSession/UpdateSessionData ──▶ sessions[id] = {data, ...}
-                                                  │
-                                 5-7s pass with no further touch
-                                                  │
-                                                  ▼
-                                 session is reclaimed
+goal:  Create/Update ─▶ sessions[id] = {data, timer}
+                             │
+                5-7s pass with no create/update
+                             │
+                             ▼
+                session is reclaimed
 ```
 
 Right now `SessionManager` has two problems:
 
 - `CreateSession`, `GetSessionData`, and `UpdateSessionData` read and
-  write the map without a lock.
+  write `sessions` without a lock.
 - A session stays in the map forever.
 
 ## Your task
 
-Fix `SessionManager` so that:
+Fix `SessionManager` in [main.go](./main.go) to pass all tests in
+[check_test.go](./check_test.go) using [helper.go](./helper.go):
 
-- Make its three methods safe to call at the same time.
+- Make `CreateSession`, `GetSessionData`, and `UpdateSessionData` safe
+  for concurrent callers.
 - Remove a session 5 to 7 seconds after its last create or update.
+- Return `ErrSessionNotFound` from `GetSessionData` and
+  `UpdateSessionData` when a session is missing or expired.
+- Keep `GetSessionData` read-only for expiry: reading a session must
+  not extend its lifetime.
 
-Signatures stay the same:
+Keep these exported names and signatures:
 
 ```go
+var ErrSessionNotFound = errors.New("SessionID does not exists")
 func NewSessionManager() *SessionManager
 func (m *SessionManager) CreateSession() (string, error)
 func (m *SessionManager) GetSessionData(sessionID string) (map[string]interface{}, error)
 func (m *SessionManager) UpdateSessionData(sessionID string, data map[string]interface{}) error
 ```
 
-Add a `Close` method. The fake-clock tests call it before they return.
-The starter has no `Stop` method. `Close` must stop any cleaner
-goroutine you start.
-
 ## A constraint the tests hold you to
 
-`check_test.go` uses the `testing/synctest` package and `synctest`. A call to
-`time.Sleep(7 * time.Second)` returns at once. Every goroutine must
-exit before the test returns. Make `Close` stop your cleaner before
-then. Do not leave it running forever.
+[check_test.go](./check_test.go) runs expiry tests inside `synctest`. A
+`time.Sleep(7 * time.Second)` advances fake time immediately. Every
+goroutine must exit before each test returns.
+
+The tests never call `Close` or `Stop`. A background `time.Ticker`
+goroutine therefore stays blocked and fails `synctest`. Use self-expiring
+timers such as per-session `time.AfterFunc` with `Reset` instead.
 
 ## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```
+
+The browser runner has no race detector, so run `go test -race` locally
+to catch map races under `TestSessionManagerConcurrentAccess`.

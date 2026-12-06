@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react";
 import { loadHome, site } from "../data.ts";
-import { recommendedExercises } from "../recommended.ts";
+import { stripHomePreamble } from "../markdown.ts";
+import { nextRecommended, recommendedExercises } from "../recommended.ts";
 import { onLinkClick } from "../router.ts";
+import type { Status } from "../storage.ts";
 import { PlayIcon } from "./icons.tsx";
 import { Markdown } from "./Markdown.tsx";
 
-export function Home() {
+interface Props {
+  statuses: Record<string, Status | null>;
+  onBrowseAll: () => void;
+}
+
+export function Home({ statuses, onBrowseAll }: Props) {
   const [readme, setReadme] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -16,7 +23,8 @@ export function Home() {
   }, []);
   const first = recommendedExercises(site.exercises)[0] ?? site.exercises[0];
   const basics = site.exercises.find((exercise) => exercise.id === "00-limit-crawler") ?? site.exercises[0];
-  const starterName = first.title.split(":")[0] ?? first.title;
+  const shortName = (title: string) => title.split(":")[0] ?? title;
+  const rec = nextRecommended(site.exercises, statuses);
 
   return (
     <div className="home">
@@ -31,18 +39,41 @@ export function Home() {
             The real Go {site.goVersion} compiler runs in this tab. Nothing is installed. No server runs your code.
           </p>
           <div className="hero-actions">
-            <a className="btn primary large" href={`/${first.id}`} onClick={onLinkClick}>
-              <PlayIcon /> Start with {starterName}
-            </a>
+            {rec.passedCount > 0 && rec.next ? (
+              <a className="btn primary large" href={`/${rec.next.id}`} onClick={onLinkClick}>
+                <PlayIcon /> Continue: {rec.next.number}. {shortName(rec.next.title)}
+              </a>
+            ) : rec.passedCount > 0 ? (
+              <a className="btn primary large" href="#overview" onClick={() => onBrowseAll()}>
+                Browse all {site.exercises.length} exercises
+              </a>
+            ) : (
+              <a className="btn primary large" href={`/${first.id}`} onClick={onLinkClick}>
+                <PlayIcon /> Start with {shortName(first.title)}
+              </a>
+            )}
             <a className="btn large" href={`/${basics.id}`} onClick={onLinkClick}>
               Start from the basics
             </a>
           </div>
+          {rec.passedCount > 0 && (
+            <p className="muted small">
+              {rec.passedCount} of {rec.total} recommended exercises passed in this browser.
+            </p>
+          )}
           <p className="muted small">
-            The browser cannot run Go's race detector. Before you finish, run <code>go test -race</code> on your computer.
+            The browser cannot run Go's race detector. Before you finish, run <code>go test -race</code> locally from the{" "}
+            <a href={site.repoUrl} target="_blank" rel="noopener noreferrer">
+              GitHub repository
+            </a>
+            .
           </p>
         </section>
-        {error ? <p className="muted">The overview did not load: {error}</p> : readme ? <Markdown src={readme} ctx={{ dir: "/" }} /> : null}
+        {error ? (
+          <p className="muted">The overview did not load: {error}</p>
+        ) : readme ? (
+          <Markdown src={stripHomePreamble(readme)} ctx={{ dir: "/" }} />
+        ) : null}
       </div>
     </div>
   );

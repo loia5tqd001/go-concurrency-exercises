@@ -1,4 +1,4 @@
-# Future and promise: async work done once
+# Future/Promise Pattern: Async, Memoized Computation — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `17-future-promise/`. Try the exercise first. Come back if you get stuck.
 
@@ -28,7 +28,8 @@ func Future(key string) <-chan int {
 
 Earlier drafts used `NewFuture(key) *Future` and `(*Future).Get() int`. That is a Java/JS-style future object. It is not the usual Go answer.
 
-See the [README](../17-future-promise/README.md#why-a-channel-not-a-future-struct-with-get). It explains why this version returns a plain `<-chan int`. It also explains why the code uses `sync.OnceValue` instead of a hand-written `sync.Once` guard.
+See the [README](../17-future-promise/README.md#why-a-channel-not-a-future-struct-with-get)
+for why `Future` returns a plain `<-chan int`.
 
 ## Why the naive version is wrong
 
@@ -37,8 +38,7 @@ See the [README](../17-future-promise/README.md#why-a-channel-not-a-future-struc
 - Every `Future` call blocks for 150ms. This defeats the purpose of a future.
 - Two calls for one key each take 150ms. Each call also increments the counter. Nothing is shared.
 
-I ran the exercise tests against the naive `main.go` in a scratch copy.
-Four of five tests fail:
+Four of five tests fail against the naive starter in `main.go`:
 
 ```
 --- FAIL: TestFutureReturnsImmediately (Future took 150ms, want near-instant)
@@ -114,13 +114,9 @@ Design notes:
 - Many goroutines can share `compute`. Each caller still owns a separate `<-chan int`.
 - This version is shorter than a hand-written once-only mechanism. It uses a standard tool made for this job.
 
-I tested this version in a scratch copy. The naive `main.go` fails the
-four tests above. The solution passes:
-
-- `go vet ./...`
-- `go test -race -count=1 ./...`
-
-It passed five separate runs. This includes `TestFutureDedupesConcurrentCallers`. That test starts 20 `Future("k3")` callers at once and checks that `ComputeExpensive` runs once.
+All five tests pass under `go vet` and `go test -race`, including
+`TestFutureDedupesConcurrentCallers` (20 concurrent callers on one key)
+and `TestFutureRunsDifferentKeysConcurrently` in `concurrency_test.go`.
 
 ## Approach 2: keyed `done` channel, closed once the result is stored
 
@@ -194,57 +190,21 @@ This still gives "exactly once, forever." The code never removes the entry from 
 
 It is worth building by hand once. Closing a channel as a broadcast is useful where `sync.OnceValue` does not fit. One example is sending a value with a `context`-style cancellation signal.
 
-This version has a real downside that Approach 1 avoids. See the caveat below.
+This version shares a cached `entry.done` channel (see the `synctest`
+caveat below). All five tests pass under `go vet` and `go test -race`.
 
-I tested this version in the same scratch copy. `go vet ./...` is clean. `go test -race -count=1 ./...` passed three runs. This includes `TestFutureDedupesConcurrentCallers`.
+## Key note on `testing/synctest` and key isolation
 
-## Repeated test runs with unique keys
+`ResetCallCount` resets the mock counter between tests, while the
+process-wide cache lives on. More importantly, `testing/synctest` binds
+a channel to the `synctest.Test` bubble that created it. Sharing a
+cached `entry.done` channel (Approach 2) across two separate bubbles
+triggers `fatal error: receive on synctest channel from outside bubble`
+if a key is reused.
 
-Both approaches pass the full suite at `-count=1`. This covers `go test` and `go test --race`, as the README asks.
-
-The current tests use `uniqueTestKey`. They isolate keys across
-`-count > 1` runs.
-
-`ResetCallCount` resets the call counter, not the cache. The cache stays
-alive for the whole process.
-
-Both designs pass `-count=2` with the current tests. Each run uses new
-keys, such as `"k3"` and `"k4"`.
-
-The fence below shows an older fixed-key test setup. It does not describe
-the current tests:
-
-```
---- FAIL: TestFutureDedupesConcurrentCallers (ComputeExpensive ran 0 times across 20 concurrent callers, want exactly 1)
---- FAIL: TestFutureCachesAfterCompletion (ComputeExpensive ran 0 times across two sequential calls, want exactly 1)
-```
-
-That output is historical. It is not current behavior.
-
-Approach 2 still caches an `entry`. Reusing its `entry.done` across two
-`synctest.Test` bubbles can panic. The old
-`TestFutureReturnsImmediately` and `TestFutureCachesAfterCompletion`
-runs exposed this:
-
-```
-fatal error: receive on synctest channel from outside bubble
-```
-
-The cache keeps `entry.done` forever, just like the result. A channel
-from one `synctest.Test` bubble stays tied to that bubble.
-
-`testing/synctest` panics if code outside the bubble uses that channel. This is true even after the channel closes.
-
-Reusing a key, such as `"k1"`, in a second bubble can trigger this.
-The current tests avoid it with unique keys.
-
-Any `-count>1` run can hit this if it reuses a key. The old command
-was `go test -race -count=2 ./...` or `go test -race -count=2`.
-
-Approach 1 avoids this. Its `compute` is a plain closure with no channel inside it.
-
-If you add tests, follow `check_test.go`. Use a new key for each run.
-Do not reuse a key across two `synctest.Test` calls.
+`check_test.go` avoids this with `uniqueTestKey(...)`, so both
+approaches pass repeated runs (`-count=2`). Approach 1 also avoids
+caching channels altogether by storing a `sync.OnceValue` closure.
 
 ## Key takeaways
 

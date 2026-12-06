@@ -31,11 +31,12 @@ interface Props {
   // The door draws its own chips; the Solution block lets the player draw them.
   hideChips?: boolean;
   autoplay?: boolean;
+  onAtEnd?: (ended: boolean) => void;
 }
 
 const SPEEDS = [0.5, 1, 2] as const;
 
-export function Player({ spec, scenes, hideChips = false, autoplay = false }: Props) {
+export function Player({ spec, scenes, hideChips = false, autoplay = false, onAtEnd }: Props) {
   const reduce = useReducedMotion();
   const [sceneIndex, setSceneIndex] = useState(0);
   const scene = scenes[Math.min(sceneIndex, scenes.length - 1)]!;
@@ -125,6 +126,9 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false }: Pr
 
   const frame = frameAt(timeline, p);
   const atEnd = p >= timeline.total - 0.5;
+  useEffect(() => {
+    onAtEnd?.(atEnd);
+  }, [atEnd, onAtEnd]);
   const step = stepAt(timeline, p);
   const event = step === undefined ? undefined : run.steps[step]?.event;
   // Playback moves in batches, so every row of the batch that just played is
@@ -143,7 +147,7 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false }: Pr
   useEffect(() => {
     if (playing || pRef.current <= 0) return;
     const end = pRef.current >= timeline.total - 0.5;
-    setSaid(end ? okVerdict : (caption ?? event?.text ?? ""));
+    setSaid(end ? okVerdict : (caption?.replace(/`/g, "") ?? event?.text ?? ""));
     // Only a change of `playing` speaks; the other values are read as they are.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing]);
@@ -281,14 +285,14 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false }: Pr
   const finished = `The run finished${model.clock !== undefined ? ` in ${run.t} ms` : ""}.`;
   const limit = budget === undefined ? "" : ` The limit was ${budget.at} ms.`;
   const okVerdict =
-    run.outcome !== "ok"
+    run.outcome !== "ok" && run.outcome !== "parked"
       ? run.verdict
       : failing.length > 0
         ? `${finished}${limit} ${failing.length} ${failing.length === 1 ? "test" : "tests"} failed: ${failing.join(", ")}.`
         : `${finished}${limit} ${tests.length > 0 ? "All tests passed." : "The run is complete."}`;
-  // An exit can be the goal (04 ends with os.Exit(1)); it reads as a
-  // failure only when a test fails.
-  const bad = failing.length > 0 || (run.outcome !== "ok" && run.outcome !== "exit");
+  // An exit can be the goal (04 ends with os.Exit(1)); "parked" means main
+  // returned while only intentional long-lived workers stay waiting.
+  const bad = failing.length > 0 || (run.outcome !== "ok" && run.outcome !== "exit" && run.outcome !== "parked");
   const marks = [
     ...(budget !== undefined ? [{ at: positionOf(timeline, budget.at), label: `${budget.label} ${budget.at} ms`, kind: "budget" }] : []),
   ].filter((mark) => mark.at !== undefined);
@@ -469,7 +473,13 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false }: Pr
           </div>
         )}
         <p className={`sim-now${caption !== undefined ? " is-caption" : ""}`}>
-          {atEnd ? <span className={bad ? "sim-verdict is-bad" : "sim-verdict is-ok"}>{okVerdict}</span> : (caption ?? event?.text ?? "Press Play to run it.")}
+          {atEnd ? (
+            <span className={bad ? "sim-verdict is-bad" : "sim-verdict is-ok"}>{okVerdict}</span>
+          ) : caption !== undefined ? (
+            inlineCode(caption)
+          ) : (
+            event?.text ?? "Press Play to run it."
+          )}
         </p>
         {tests.length > 0 && (
           <ul className="sim-tests" aria-label="Tests">

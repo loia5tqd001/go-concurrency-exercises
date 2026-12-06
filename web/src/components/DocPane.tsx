@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { site, type Exercise, type ExerciseSummary } from "../data.ts";
+import { stripLeadingSpoiler } from "../markdown.ts";
+import { neighbours, type ExerciseScope } from "../recommended.ts";
 import { onLinkClick } from "../router.ts";
 import type { Status } from "../storage.ts";
 import type { VizSpec } from "../viz/engine/model.ts";
@@ -11,19 +13,20 @@ interface Props {
   summary: ExerciseSummary;
   exercise: Exercise;
   tab: "problem" | "solution";
+  scope: ExerciseScope;
+  onScopeChange: (scope: ExerciseScope) => void;
   status: Status | null;
   spec: VizSpec | null;
   onOpenFile: (name: string) => void;
 }
 
-export function DocPane({ summary, exercise, tab, status, spec, onOpenFile }: Props) {
+export function DocPane({ summary, exercise, tab, scope, onScopeChange, status, spec, onOpenFile }: Props) {
   const [revealed, setRevealed] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const id = summary.id;
   const files = exercise.files.map((f) => f.name);
-  const index = site.exercises.findIndex((e) => e.id === id);
-  const prev = site.exercises[index - 1];
-  const next = site.exercises[index + 1];
+  const nav = neighbours(site.exercises, id, scope);
+  const showSolution = revealed || status === "passed";
 
   useEffect(() => {
     bodyRef.current?.scrollTo(0, 0);
@@ -53,10 +56,14 @@ export function DocPane({ summary, exercise, tab, status, spec, onOpenFile }: Pr
           />
         ) : !exercise.solution ? (
           <p className="muted">There is no write-up for this exercise yet.</p>
-        ) : revealed ? (
+        ) : showSolution ? (
           <>
             <VizSolution spec={spec} />
-            <Markdown src={exercise.solution} ctx={{ dir: "/solutions/", exerciseId: id, files }} onOpenFile={onOpenFile} />
+            <Markdown
+              src={stripLeadingSpoiler(exercise.solution)}
+              ctx={{ dir: "/solutions/", exerciseId: id, files }}
+              onOpenFile={onOpenFile}
+            />
           </>
         ) : (
           <div className="spoiler">
@@ -71,17 +78,35 @@ export function DocPane({ summary, exercise, tab, status, spec, onOpenFile }: Pr
         )}
 
         <nav className="pager" aria-label="Other exercises">
-          {prev ? (
-            <a href={`/${prev.id}`} onClick={onLinkClick}>
-              <span className="muted">← {prev.number}</span> {prev.title}
+          {nav.prev ? (
+            <a href={`/${nav.prev.id}`} onClick={onLinkClick}>
+              <span className="muted">← {nav.prev.number}</span> {nav.prev.title}
             </a>
           ) : (
             <span />
           )}
-          {next && (
-            <a href={`/${next.id}`} onClick={onLinkClick} className="next">
-              {next.title} <span className="muted">{next.number} →</span>
+          {scope === "recommended" && nav.index >= 0 && (
+            <span className="pager-step muted">
+              Step {nav.index + 1} of {nav.total}
+            </span>
+          )}
+          {nav.next ? (
+            <a href={`/${nav.next.id}`} onClick={onLinkClick} className="next">
+              {nav.next.title} <span className="muted">{nav.next.number} →</span>
             </a>
+          ) : scope === "recommended" ? (
+            <a
+              href="/"
+              className="next"
+              onClick={(e) => {
+                onScopeChange("all");
+                onLinkClick(e);
+              }}
+            >
+              Browse all exercises →
+            </a>
+          ) : (
+            <span />
           )}
         </nav>
       </div>

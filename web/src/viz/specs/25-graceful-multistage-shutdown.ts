@@ -397,7 +397,7 @@ const blocked = {
 export default defineViz({
   schema: 3,
   exercise: "25-graceful-multistage-shutdown",
-  diagrams: { today: "fnv1a:3a3368af", goal: "fnv1a:3a3368af" },
+  diagrams: { today: "fnv1a:68308511", goal: "fnv1a:68308511" },
   constants: K,
   scenes: [
     {

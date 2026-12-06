@@ -1,72 +1,61 @@
 # Batch Collector: A Reusable Batcher With a Deadline and a Real Shutdown
 
-`Collector` combines requests from many concurrent callers. Each caller
-gets its own result. The batch API is called once per batch. The
-collector keeps running. Real batching clients work this way. Examples
-include a Kafka producer's `linger.ms`, a Google Pub/Sub publisher's
-`DelayThreshold`/`CountThreshold`, and Segment's analytics client:
+`Collector` in [main.go](./main.go) combines requests from many
+concurrent callers. Each caller gets its own result, while the batch
+API (`fn`) runs once per batch. Real batching clients work this way, such
+as Kafka's `linger.ms`, Google Pub/Sub thresholds, and Segment's client:
 
 ```
-Add(order 0) ─┐
-Add(order 1) ─┼─▶ buffer requests ──MaxBatchSize-th Add, OR───▶ fn(batch) ── fires,
-Add(order 2) ─┘    MaxWait elapses since the batch's 1st Add   then a fresh
-                                       fan back out, each caller  batch opens
-                                       gets its own matching
-                                       response
+Add(0) ─┐
+Add(1) ─┼─▶ open batch ─▶ MaxBatchSize OR MaxWait ─▶ fn(batch)
+Add(2) ─┘                                              │
+            each caller gets its own Result ◀──────────┘
+            fresh batch opens immediately for new Adds
 ```
 
-Picture 30 goroutines. Each needs a shipping quote for its own order.
-The quoting API accepts a batch. It returns N quotes for N orders. It
-charges one full round trip per call, whatever the batch size. The
-service keeps running.
+Picture 30 goroutines that each need a shipping quote. The quoting API
+accepts a slice and charges one full round trip per batch.
 
-One batched call per burst is efficient. But the goroutines do not know
-about each other. They do not know when a batch is full. Traffic may go
-quiet with a short batch. Still, every caller needs an answer within a
-bounded wait. The collector must batch a full or partial set.
+Grouping callers into one round trip cuts API overhead. When traffic
+goes quiet, waiting callers still need answers within `MaxWait`, so a
+batch fires on whichever limit hits first.
 
-At shutdown, the collector must stop new orders. It must finish queued
-work. It must report when everything is done. It must not drop requests
-or hang.
+At shutdown, `Collector` stops new orders, flushes any queued partial
+batch, and waits for active batches until `ctx` expires.
 
-Today, `Collector` does not batch anything:
+Today, `Collector` does not batch at all:
 
-- `Add` calls `fn` at once. It sends a "batch" with only its one request.
-  The core idea, combining callers into one round trip, does not exist.
-- `Config` accepts `MaxBatchSize` and `MaxWait`. The code never reads
-  them.
-- `Close` returns `nil` at once. It still accepts requests, fires
-  nothing, and waits for nothing.
+- `Add` calls `fn` inline with one request.
+- `Config` fields (`MaxBatchSize`, `MaxWait`) are ignored.
+- `Close` returns `nil` at once without flushing or stopping `Add`.
 
 ## Your task
 
-Fix `Collector` so that:
+Fix `Collector` in [main.go](./main.go) so all tests in
+[check_test.go](./check_test.go) pass:
 
-- `Add(request int) <-chan Result` adds `request` to the current open
-  batch. It returns a channel. That channel receives exactly one
-  `Result` when the batch runs.
-- `Add` must be safe for concurrent calls from any number of goroutines.
-  This lasts until the collector closes.
-- Normally, a batch fires when one of two triggers wins. The triggers
-  are reaching `MaxBatchSize` or waiting `MaxWait` since its first
-  request. It then runs `fn` once, with all requests so far, in call
-  order. Each batch must call `fn` exactly once. Never zero, never
-  twice.
-- When a batch fires, a fresh batch opens at once. This continues for
-  as many batches as callers submit. Each caller gets the result at the
-  index of its own request. It must not get another caller's result or
-  another batch's result.
-- If `fn` errors, every caller in that batch gets that same error.
-- `Close(ctx) error` stops new `Add` calls. Each later call returns
-  `ErrCollectorClosed` at once. `Close` fires the queued requests as one
-  last partial batch. It does not discard them. It waits until every
-  started batch has finished calling `fn`. If `ctx` ends first, it
-  returns `ctx`'s error. This matches `net/http`'s
-  [`Server.Shutdown(ctx)`](https://pkg.go.dev/net/http#Server.Shutdown).
-- `Close` must be safe for repeated calls. It must also be safe when
-  called at the same time as `Add` or another `Close`.
+- `Add(request int) <-chan Result` adds `request` to the open batch and
+  returns its result channel immediately. Never run `fn` inline inside
+  `Add` (`TestCollectorCloseRespectsContextDeadline` checks that `Add`
+  never blocks on `fn`).
+- `Add` is safe for concurrent callers until `Collector` closes.
+- Fire a batch when it reaches `MaxBatchSize`, or when `MaxWait > 0`
+  elapses since its first request (`MaxWait == 0` disables the deadline
+  timer). Call `fn` once per batch with requests in arrival order, and
+  deliver each caller's matching `Result` (or shared `err`).
+- Open a fresh batch right when the previous batch fires, continuing
+  across any number of batches.
+- `Close(ctx) error` marks the collector closed so later `Add` calls
+  immediately return a channel holding `Result{Err: ErrCollectorClosed}`.
+  It flushes any queued requests as a final partial batch and waits for
+  all started `fn` calls.
+- If `ctx` expires before active `fn` calls finish, `Close` returns
+  `ctx.Err()`. Keep those active `fn` calls running so waiting callers
+  still receive their results (matching
+  [`http.Server.Shutdown`](https://pkg.go.dev/net/http#Server.Shutdown)).
+- Make `Close` safe for repeated calls and concurrent `Add` / `Close`.
 
-Keep the signatures the same:
+Keep the signatures unchanged:
 
 ```go
 func NewCollector(cfg Config, fn BatchFunc) *Collector
@@ -76,42 +65,35 @@ func (c *Collector) Close(ctx context.Context) error
 
 ## The double-fire trap
 
-A batch can fire from three triggers. The count reaches `MaxBatchSize`;
-the batch timer reaches `MaxWait`; or `Close` runs. All three must
-agree. The first wins, and `fn` runs once for that batch. Two triggers
-may see the same batch as ready. Both may fire it. That is the
-double-fire bug. Here there are three paths, not one:
+A batch can fire from count, deadline timer, or `Close`. Only one
+trigger may run `fn` for that batch. Here three paths race, not two:
 
 ```
-Add pushes count to MaxBatchSize ──┐
-batch's MaxWait timer fires  ──────┼──▶  EXACTLY ONE of these may ever
-Close is called            ────────┘     call fn for this one batch
+Add hits MaxBatchSize ──┐
+MaxWait timer fires   ──┼──▶ EXACTLY ONE fires fn for this batch
+Close is called       ──┘
 ```
 
-`time.Timer.Stop()` does **not** guarantee its function has not started.
-Calling `Stop()` when the count fires is not enough. The timer callback
-may still run at the same time. Any check for "already fired" must work
-when both paths are live. It cannot rely on them running one after the
-other.
+`time.Timer.Stop()` returns `false` if the callback already started, and
+even returning `true` does not serialize against a running timer
+callback. Guard "already fired" under the collector lock.
 
 ## Rolling to the next batch
 
-After one batch fires, `Add` must fill a new one. This repeats forever.
-A trigger must detach its own batch from the current one. It must not
-affect a newer batch that opened in the meantime. A stale timer for an
-old batch must not reset or corrupt the new batch.
+Once a batch fires, new `Add` calls must fill a new batch right away.
+Detach the fired batch from the collector so a slow stale timer can
+never clear or fire a newer batch.
 
-## Close: a hazard worth building a test for
+## Close under load
 
-`Close` must know when every batch has finished. It must never see zero
-batches in flight while a just-started batch is not counted. That can
-happen from a concurrent `Add` or a timer that fired moments earlier.
-`go test -race` catches this ordering bug. A test must force the two
-paths to race.
+`Close` must know when every started batch has finished. Never let `Close`
+observe zero in-flight batches while a newly detached batch has not yet
+incremented `WaitGroup`. `TestCollectorCloseConcurrentWithAdd` forces
+this race under `go test -race`.
 
 ## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```

@@ -53,6 +53,9 @@ function* handlerCall(vars: Self["vars"], ms: number) {
 const SOLUTION = (withMake: boolean): string =>
   [
     "@caller func Serve(ctx context.Context, handler func() (string, error)) (string, error) {",
+    "@caller 	if err := ctx.Err(); err != nil {",
+    '@caller 		return "", err',
+    "@caller 	}",
     "…",
     ...(withMake ? ["@caller 	resCh := make(chan result, 1)", "@caller"] : []),
     "@caller 	go func() {",
@@ -112,7 +115,7 @@ export default defineViz({
   schema: 3,
   exercise: "31-serve-timeout-race",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:d1b61a7a", goal: "fnv1a:d1b61a7a" },
+  diagrams: { today: "fnv1a:bf82674a", goal: "fnv1a:bf82674a" },
   spoilerOk: {
     "ctx.Done": "the context's completion signal; this is how Go spells the wait",
   },

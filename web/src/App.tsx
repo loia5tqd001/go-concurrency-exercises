@@ -6,6 +6,7 @@ import { Sidebar } from "./components/Sidebar.tsx";
 import { exerciseById, site } from "./data.ts";
 import { useToolchain, type ToolchainState } from "./runner/client.ts";
 import { onLinkClick, useRoute } from "./router.ts";
+import { defaultScope, isRecommended, type ExerciseScope } from "./recommended.ts";
 import { compact, useStars } from "./stars.ts";
 import { loadPref, loadStatus, savePref, saveStatus, type Status } from "./storage.ts";
 import { useTheme } from "./theme.ts";
@@ -19,6 +20,8 @@ export function App() {
   // desktop preference. Each toggle button is hidden at the other width.
   const [navOpen, setNavOpen] = useState(false);
   const [navCollapsed, setNavCollapsed] = useState(() => loadPref("nav-collapsed") === "1");
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
+  const [scope, setScope] = useState<ExerciseScope>(() => defaultScope(route.id));
   const [statuses, setStatuses] = useState<Record<string, Status | null>>(() =>
     Object.fromEntries(site.exercises.map((e) => [e.id, loadStatus(e.id)])),
   );
@@ -47,12 +50,39 @@ export function App() {
   }, [drawerOpen]);
 
   useEffect(() => {
+    if (route.id !== undefined && !isRecommended(route.id)) setScope("all");
+  }, [route.id]);
+
+  useEffect(() => {
     scrollTo(0, 0);
   }, [route.id, route.tab]);
 
   useEffect(() => {
     document.title = summary ? `${summary.number}. ${summary.title} · Go Concurrency Exercises` : "Go Concurrency Exercises";
   }, [summary]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.body.classList.contains("sim-lock")) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest(".monaco-editor") !== null && target !== null) return;
+      const isCmdK = (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k";
+      const inField =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      const isSlash = event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey && !inField;
+      if (!isCmdK && !isSlash) return;
+      event.preventDefault();
+      if (mobile) setNavOpen(true);
+      else setNavCollapsed(false);
+      setSearchFocusTick((tick) => tick + 1);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [mobile]);
 
   const setStatus = useCallback((id: string, status: Status | null) => {
     saveStatus(id, status);
@@ -107,7 +137,16 @@ export function App() {
         </div>
       </header>
       <div className={`body${navCollapsed ? " nav-collapsed" : ""}`}>
-        <Sidebar current={route.id} statuses={statuses} open={drawerOpen} modal={mobile} onClose={closeNav} />
+        <Sidebar
+          current={route.id}
+          scope={scope}
+          onScopeChange={setScope}
+          statuses={statuses}
+          open={drawerOpen}
+          modal={mobile}
+          searchFocusTick={searchFocusTick}
+          onClose={closeNav}
+        />
         {drawerOpen && <button className="scrim" aria-label="Close exercise list" tabIndex={-1} onClick={closeNav} />}
         <main className="main" inert={drawerOpen || undefined}>
           {summary ? (
@@ -115,11 +154,13 @@ export function App() {
               key={summary.id}
               summary={summary}
               tab={route.tab}
+              scope={scope}
+              onScopeChange={setScope}
               status={statuses[summary.id]}
               onStatus={(s) => setStatus(summary.id, s)}
             />
           ) : (
-            <Home />
+            <Home statuses={statuses} onBrowseAll={() => setScope("all")} />
           )}
         </main>
       </div>

@@ -1347,18 +1347,25 @@ class Sim {
     }
     const main = [...this.goroutines.values()].find((g) => g.def.main === true);
     const leak = main !== undefined && main.status === "done";
-    for (const g of live) g.status = leak ? "leaked" : "deadlocked";
-    const named = groupNames(live.map((g) => [this.name(g.key), g.why ?? "?"]));
-    this.emit("", "end", leak ? "Main has returned; the rest wait forever." : "Every goroutine waits; nothing can wake them.");
     if (leak) {
+      const leaked = live.filter((g) => g.def.resident !== true);
+      if (leaked.length === 0) {
+        this.emit("", "end", "Main returned; the remaining goroutines stay parked.");
+        return { outcome: "parked", verdict: "" };
+      }
+      for (const g of leaked) g.status = "leaked";
+      const named = groupNames(leaked.map((g) => [this.name(g.key), g.why ?? "?"]));
+      this.emit("", "end", "Main has returned; the rest wait forever.");
       return {
         outcome: "leak",
         verdict:
-          live.length === 1
+          leaked.length === 1
             ? `The program leaked a goroutine. ${named[0]}. Main has already returned.`
-            : `The program leaked ${live.length} goroutines. Main has already returned, so nobody can wake them.`,
+            : `The program leaked ${leaked.length} goroutines. Main has already returned, so nobody can wake them.`,
       };
     }
+    for (const g of live) g.status = "deadlocked";
+    this.emit("", "end", "Every goroutine waits; nothing can wake them.");
     const cycle = this.lockCycle(live);
     if (cycle !== undefined) {
       const names = cycle.map((key) => this.name(key));

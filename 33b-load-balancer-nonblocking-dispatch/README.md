@@ -67,11 +67,11 @@ There is no buffer between "not receiving yet" and "send blocks."
 > capacity must stay `0`. A test asserts this. Fix `Balance` without a
 > buffer. Do not quietly restore one.
 
-Rewrite `Balance`. It must never block while sending to one `Worker`.
-This must hold even when that worker is backed up. A request that
-cannot be handed off at once must wait inside `Balance`. The data
-structure belongs to its loop. Do not park one goroutine per waiting
-request.
+Rewrite `Balance` in [main.go](./main.go) so all tests in
+[check_test.go](./check_test.go) pass. It must never block while sending
+to one `Worker`, even when that worker is backed up. Keep waiting
+requests in an internal slice inside `Balance` instead of parking one
+goroutine per waiting request.
 
 Every request must still finish. The least loaded `Worker` must get
 first claim on queued work once it has room. Keep the exported surface
@@ -87,15 +87,16 @@ You should not need to change `Request`, `Worker`, or `Pool`.
 ## Hint, if you're stuck
 
 The standard Go idiom uses a `nil` channel to turn a `select` case on or
-off. A `nil` channel is never ready, so its `case` never fires. Use
-this for the dispatch case. Enable it when a request is queued and its
-target `Worker` can take it now. Keep it in the same `select` as `work`
-and `done`. Do not send outside the `select`. That is what let one
-`Worker` block the loop.
+off. A `nil` channel is never ready, so its `case` never fires. Enable
+the dispatch case whenever `len(backlog) > 0`, and leave it `nil` when
+empty. Let Go's `select` test whether `b.pool[0]` can receive right now
+instead of gating on `w.pending == 0`. Keep it in the same `select` as
+`work` and `done`. Do not send outside the `select`, or one `Worker`
+blocks the loop.
 
 ## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```

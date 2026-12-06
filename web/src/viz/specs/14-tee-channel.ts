@@ -217,7 +217,7 @@ function goal(P: Params): Model {
     },
     insight,
     stops: slower
-      ? [{ when: { op: "block", g: "tee" }, say: "out1 has this value, but reader 2 is still busy. The tee goroutine holds it for out2." }]
+      ? [{ when: { op: "block", g: "tee", t: K.interval.value * 2 }, say: "out1 has this value, but reader 2 is still busy. The tee goroutine holds it for out2." }]
       : [],
     tests,
     clock: { unit: "ms" },
@@ -229,7 +229,7 @@ export default defineViz({
   schema: 3,
   exercise: "14-tee-channel",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:07fb7715", goal: "fnv1a:07fb7715" },
+  diagrams: { today: "fnv1a:dc6786ac", goal: "fnv1a:dc6786ac" },
   constants: K,
   scenes: [
     {
@@ -276,7 +276,7 @@ export default defineViz({
       id: "done",
       chip: "Done",
       tier: "inside",
-      summary: "Under TestTeeStopsOnDone, close(done) ends the tee. It closes out1 and out2 at the same instant. The test's sensor is left blocked.",
+      summary: "Under TestTeeStopsOnDone, close(done) ends the tee. It closes out1 and out2 at the same instant.",
       model: {
         nodes: {
           main: goroutine({
@@ -298,14 +298,14 @@ export default defineViz({
               yield a.ok || b.ok ? fail("stops") : pass("stops");
             },
           }),
-          sensor: goroutine({ label: "sensor", pos: [0, 1], spawned: true, program: sensorProgram(K.stopItems.value, false) }),
+          sensor: goroutine({ label: "sensor", pos: [0, 1], spawned: true, resident: true, program: sensorProgram(K.stopItems.value, false) }),
           in: channel({ label: "in", pos: [1, 1], cap: 0 }),
           tee: goroutine({ label: "tee", pos: [2, 1], spawned: true, program: tee(true, true) }),
           done: channel({ label: "done", pos: [3, 1], cap: 0 }),
           out1: channel({ label: "out1", pos: [3, 0], cap: 0 }),
           out2: channel({ label: "out2", pos: [3, 2], cap: 0 }),
         },
-        insight: `The test reads two rounds, then closes done. The tee goroutine is waiting in its outer select, so the done case fires. Its deferred closes shut out1 and out2 at once. The sensor still has ${K.stopItems.value - 2} values, and nobody will read them. The red leak line is the test sensor, not Tee. The test passes.`,
+        insight: `The test reads two rounds, then closes done. The tee goroutine is waiting in its outer select, so the done case fires. Its deferred closes shut out1 and out2 at once. The test passes.`,
         stops: [
           { when: { op: "close", node: "done" }, say: "The test closes done after two rounds of reads. The tee goroutine waits for the next value from in." },
           { when: { op: "close", node: "out1" }, say: "The done case fires. The goroutine returns and closes both outputs." },
@@ -313,7 +313,7 @@ export default defineViz({
         tests: stopTests,
         clock: { unit: "ms" },
         code: { file: "solution", text: SOLUTION },
-        expect: { outcome: "leak", tests: { stops: "pass" } },
+        expect: { outcome: "parked", tests: { stops: "pass" } },
       },
     },
   ],

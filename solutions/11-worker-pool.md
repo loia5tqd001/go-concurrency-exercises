@@ -34,18 +34,18 @@ once. Its doc comment says the same, and the tests confirm it:
 
 ```
 --- FAIL: TestProcessJobsIsBounded (0.00s)
-    check_test.go:138: high-water mark of concurrent RunJob calls = 1; jobs are
+    check_test.go:107: high-water mark of concurrent RunJob calls = 1; jobs are
         being processed one at a time instead of by a pool of workers
 FAIL
 ```
 
 `TestProcessJobsCorrectness` and `TestProcessJobsRace` pass. There is no
-correctness bug to fix. The problem is lack of parallel work. Every
-`RunJob` uses one goroutine, so only one job runs.
+correctness bug to fix. The problem is sequential execution: `ProcessJobs`
+runs one `RunJob` at a time.
 
-`TestProcessJobsIsBounded` uses
-`JobConcurrencyHighWaterMark` from `mockjobs.go`. This value tracks the
-largest number of jobs. It must be above 1 and below the job count.
+`TestProcessJobsIsBounded` checks `JobConcurrencyHighWaterMark` in
+`mockjobs.go`. The peak concurrent job count must stay above `1` and at
+most `20` out of 60 jobs.
 
 The starting version reports 1. One goroutine per job would report every
 job. A pool must keep the count fixed even when the input grows.
@@ -99,8 +99,8 @@ func ProcessJobs(jobs []Job) []Result {
 There are three parts:
 
 - **`jobCh` is the work queue.** `numWorkers` goroutines use
-  `for j := range jobCh`. Each job goes to one worker. Go sends an
-  unbuffered value to one receiver, so no job repeats or drops.
+  `for j := range jobCh`. Each job goes to one worker. An unbuffered
+  channel hands each job to one receiver, so no job repeats or drops.
 - **A feeder sends jobs.** It closes `jobCh` after the input ends. The
   worker loops then end.
 - **`resultCh` collects results.** Every worker sends here. The caller

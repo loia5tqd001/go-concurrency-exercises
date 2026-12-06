@@ -1,4 +1,4 @@
-# Or-Done Channel: Stopping a Long-Lived Monitoring Feed Cleanly — Suggested Solutions
+# Or-Done Channel: Stopping a Monitoring Feed Cleanly — Suggested Solutions
 
 > **Spoiler warning.** This file contains full worked solutions for `07-or-done-channel/`. Try solving it yourself first. Come back if you are stuck or want to compare approaches.
 
@@ -39,7 +39,7 @@ The read waits for the test's 100ms timeout:
 
 ```
 --- FAIL: TestOrDoneStopsPromptlyOnDone (0.10s)
-    check_test.go:85: orDone did not stop promptly after done was closed -
+    check_test.go:63: orDone did not stop promptly after done was closed -
     the forwarding goroutine appears to be leaked, blocked forever on a
     receive/send that will never happen
 ```
@@ -88,7 +88,6 @@ Why two selects:
   The inner `select` also waits for `<-done`.
 - Use `defer` to call `close(out)` on every exit path. It runs when `c`
   closes or when `done` fires. A `for range` over `out` always ends.
-  The `range` form is the same.
 
 A tempting-looking but broken alternative is a single select inside a
 `for range c` loop:
@@ -114,8 +113,10 @@ The tests:
 - `TestOrDoneForwardsValues`: `done` stays open. Values move from `c` to
   `out` unchanged and in order.
 - `TestOrDoneStopsPromptlyOnDone` and `TestOrDoneNoGoroutineLeakRace`:
-  closing `done` unblocks the current `select`. The goroutine returns and
-  runs `close(out)`. The reader sees `ok == false` and does not hang.
+  closing `done` unblocks the read wait. `out` closes with `ok == false`.
+- `TestOrDoneStopsPromptlyMidForward` and
+  `TestOrDoneNoGoroutineLeakMidForwardRace`: closing `done` unblocks a
+  mid-forward send to `out` without leaking a stale value.
 
 There is only one common shape here. Start a forwarder, select on both
 blocking points, and close `out` on exit. A second approach would only

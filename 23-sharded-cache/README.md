@@ -1,38 +1,37 @@
 # Sharded Concurrent Cache: Reducing Lock Contention
 
-`Cache` is a key-value cache. It is already correct. One mutex protects
-one map, so concurrent calls do not race.
+`Cache` in [main.go](./main.go) is a key-value cache. It is already
+race-free because one mutex protects one map.
 
-But every `Do` call holds that one mutex for the whole call. This
-includes the time spent in the caller's `work` function. A slow call for
-key `"a"` then blocks an unrelated call for key `"b"`. The two keys do
-not conflict, but the cache still makes them run one at a time.
+Every `Do` call holds that single mutex for the entire call, including
+the time spent inside the caller's `work` function. A slow call for
+`"a"` therefore blocks an unrelated call for `"b"`.
 
 ```
-today:  Do("a", slow work) ──▶ lock ──▶ held for the whole call ──▶ unlock
-        Do("b", fast work) ──────────▶ blocked on the SAME lock, even
-                                       though "a" and "b" never conflict
+today:  Do("a", slow) ──▶ mu ──────▶ held during work ──▶ unlock
+        Do("b", fast) ──────────────▶ blocked on the SAME mu
 
-goal:   Do("a", slow work) ──▶ shard[a]'s lock ──▶ held only by "a"
-        Do("b", fast work) ──▶ shard[b]'s lock ──▶ proceeds immediately,
-                                                   independent of "a"
+goal:   Do("a", slow) ──▶ shard[a] ─▶ held only by shard[a]
+        Do("b", fast) ──▶ shard[b] ─▶ runs immediately
 ```
 
-Your task is to split `Cache` into N independent shards. Use
-`const numShards = 16` for example. Each shard needs its own mutex and
-sub-map. Calls for keys in different shards can then run in parallel.
-Calls for the same key remain serialized by that shard's lock.
+## Your task
 
-Use a simple, deterministic shard function. The tests expect sharding by
-the key's first byte:
+Split `Cache` in [main.go](./main.go) into 16 independent shards (`const
+numShards = 16`). Give each shard its own mutex and map so all tests in
+[check_test.go](./check_test.go) pass. Calls for different shards run
+in parallel, while same-key calls stay serialized by that shard's lock.
+
+Use the deterministic first-byte shard formula expected by the tests:
 
 ```go
 shardIndex := int(key[0]) % numShards
 ```
 
-An empty key has no first byte. Send it to shard 0. Do not panic.
+An empty key has no first byte. Map `""` to shard `0` instead of
+panicking.
 
-Keep the signature the same. `Cache` must remain a drop-in replacement:
+Keep these exported signatures unchanged:
 
 ```go
 func NewCache() *Cache
@@ -41,9 +40,7 @@ func (c *Cache) Do(key string, work func(cur int) int) int
 
 ## Test your solution
 
-The tests must pass:
-
 ```
 go test
-go test --race
+go test -race
 ```

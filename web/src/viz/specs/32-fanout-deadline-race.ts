@@ -162,6 +162,10 @@ const TODAY_CODE = `
 
 const SOLUTION_CODE = `
 @caller func Construct(ctx context.Context, basic, shipping, refund, history Component) (*Result, error) {
+@caller 	if err := ctx.Err(); err != nil {
+@caller 		return nil, err
+@caller 	}
+@caller
 @caller 	var result Result
 @caller 	var wg sync.WaitGroup
 @caller
@@ -251,7 +255,7 @@ function solved(opts: { historyMs: number; deadlineMs: number; ample: boolean })
 export default defineViz({
   schema: 3,
   exercise: "32-fanout-deadline-race",
-  diagrams: { today: "fnv1a:698a6454", goal: "fnv1a:698a6454" },
+  diagrams: { today: "fnv1a:6a051289", goal: "fnv1a:6a051289" },
   constants: K,
   spoilerOk: {
     select: "The README already draws completion racing against ctx.Done().",

@@ -1,4 +1,4 @@
-# Livelock and Starvation - Suggested Solution
+# Livelock & Starvation: Two Failure Modes Beyond Deadlock — Suggested Solutions
 
 > **Spoiler warning.** Try the exercise first. Come back if you are stuck.
 
@@ -14,11 +14,10 @@ The fix uses weighted round-robin. Every `agingPeriod` cycles, it serves one wai
 
 `check_test.go` checks both the livelock fix and the fairness policy.
 
-```go {36,37,41,42,79,81}
+```go {35,36,40,41,78,80}
 package main
 
 import (
-	"fmt"
 	"math/rand"
 	"sync"
 	"sync/atomic"
@@ -136,4 +135,9 @@ func (d *Dispatcher) RunDispatchCycles(n int) (highCompleted, lowCompleted int) 
 - A progress-floor test can pass a broken timing fix. Also check the minimum elapsed time.
 - A fairness policy needs a worst-case bound. Test both bounded wait and majority share.
 
-**Verified:** The naive `main.go` fails `TestLivelockBothWorkersMakeProgress`, `TestDispatcherLowPriorityBoundedWait`, and `TestDispatcherHighPriorityKeepsMajorityShare`. It passes only the no-backlog sanity check. The fix is `gofmt`/`vet` clean and passes `go test -race -count=5` every time.
+The naive `main.go` fails `TestLivelockBothWorkersMakeProgress`,
+`TestDispatcherLowPriorityBoundedWait`,
+`TestDispatcherLowPriorityQueueKeepsFIFOOrder`, and
+`TestDispatcherHighPriorityKeepsMajorityShare`. It passes only
+`TestDispatcherServicesQueuedJobsWhenAvailable`. All five tests
+pass under `go test -race`.

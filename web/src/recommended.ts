@@ -1,4 +1,5 @@
 import type { ExerciseSummary } from "./data.ts";
+import type { Status } from "./storage.ts";
 
 export type ExerciseScope = "recommended" | "all";
 
@@ -40,4 +41,37 @@ export function recommendedExercises(exercises: readonly ExerciseSummary[]): Exe
     const exercise = byId.get(id);
     return exercise === undefined ? [] : [exercise];
   });
+}
+
+export interface Neighbours {
+  prev?: ExerciseSummary;
+  next?: ExerciseSummary;
+  index: number;
+  total: number;
+}
+
+export function neighbours(exercises: readonly ExerciseSummary[], id: string, scope: ExerciseScope): Neighbours {
+  const list = scope === "recommended" ? recommendedExercises(exercises) : exercises;
+  const index = list.findIndex((exercise) => exercise.id === id);
+  if (index < 0) return { index: -1, total: list.length };
+  return {
+    prev: list[index - 1],
+    next: list[index + 1],
+    index,
+    total: list.length,
+  };
+}
+
+export function nextRecommended(
+  exercises: readonly ExerciseSummary[],
+  statuses: Readonly<Record<string, Status | null>>,
+): { next?: ExerciseSummary; passedCount: number; total: number } {
+  const list = recommendedExercises(exercises);
+  let passedCount = 0;
+  let next: ExerciseSummary | undefined;
+  for (const ex of list) {
+    if (statuses[ex.id] === "passed") passedCount++;
+    else if (next === undefined) next = ex;
+  }
+  return { next, passedCount, total: list.length };
 }

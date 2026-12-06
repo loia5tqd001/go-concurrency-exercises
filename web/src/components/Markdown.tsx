@@ -59,7 +59,8 @@ export function Markdown({ src, ctx, onOpenFile, spec = null }: Props) {
   // One object per html string: React sets innerHTML again whenever this
   // prop's identity changes, which would wipe the colorized code blocks on
   // every unrelated re-render.
-  const inner = useMemo(() => ({ __html: renderMarkdown(src, ctx) }), [src, ctx.dir, ctx.exerciseId]);
+  const filesKey = (ctx.files ?? []).join(",");
+  const inner = useMemo(() => ({ __html: renderMarkdown(src, ctx) }), [src, ctx.dir, ctx.exerciseId, filesKey]);
   const html = inner.__html;
 
   // The door mounts after the rendered HTML exists, on the fence whose stamp

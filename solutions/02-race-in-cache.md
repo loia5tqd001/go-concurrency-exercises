@@ -1,4 +1,4 @@
-# Race Condition in Caching Scenario — Suggested Solutions
+# Race in an LRU Cache — Suggested Solutions
 
 > **Spoiler warning.** This file contains full worked solutions for `02-race-in-cache/`. Try solving it yourself first. Come back if you are stuck or want to compare approaches.
 
@@ -32,13 +32,13 @@ Nothing protects `cache` or `pages`. Many goroutines can change both:
   WARNING: DATA RACE
   Write at 0x00c000096690 by goroutine 316:
     runtime.mapaccess2_faststr()
-    github.com/loia5tqd001/go-concurrency-exercises/02-race-in-cache.(*KeyStoreCache).Get()
-        main.go:63   (the `k.cache[key] = k.pages.Front()` on a miss path)
+    .../02-race-in-cache.(*KeyStoreCache).Get()
+        main.go:59   (k.cache[key] = k.pages.Front() on miss)
 
   Previous read at 0x00c000096690 by goroutine 1117:
     runtime.mapaccess1_faststr()
-    github.com/loia5tqd001/go-concurrency-exercises/02-race-in-cache.(*KeyStoreCache).Get()
-        main.go:48   (the `if e, ok := k.cache[key]; ok` hit check, from another goroutine)
+    .../02-race-in-cache.(*KeyStoreCache).Get()
+        main.go:48   (k.cache[key] lookup in another goroutine)
   ```
 
   Without `-race`, it can crash:
@@ -54,15 +54,15 @@ Nothing protects `cache` or `pages`. Many goroutines can change both:
   Read at 0x00c000092948 by goroutine 187:
     container/list.(*List).lazyInit()
     container/list.(*List).PushFront()
-    github.com/loia5tqd001/go-concurrency-exercises/02-race-in-cache.(*KeyStoreCache).Get()
-        main.go:62
+    .../02-race-in-cache.(*KeyStoreCache).Get()
+        main.go:58
 
   Previous write at 0x00c000092948 by goroutine 316:
     container/list.(*List).Init()
     container/list.(*List).lazyInit()
     container/list.(*List).PushFront()
-    github.com/loia5tqd001/go-concurrency-exercises/02-race-in-cache.(*KeyStoreCache).Get()
-        main.go:62
+    .../02-race-in-cache.(*KeyStoreCache).Get()
+        main.go:58
   ```
 
   This shows two misses racing on `PushFront`. `sync.Map` cannot fix this.
@@ -78,14 +78,14 @@ Nothing protects `cache` or `pages`. Many goroutines can change both:
   WARNING: DATA RACE
   Read at 0x00c00010e2c0 by goroutine 11:
     container/list.(*List).MoveToFront()
-    github.com/loia5tqd001/go-concurrency-exercises/02-race-in-cache.(*KeyStoreCache).Get()
-        main.go:36 in this throwaway RWMutex variant (MoveToFront called while only holding RLock)
+    .../02-race-in-cache.(*KeyStoreCache).Get()
+        main.go:49   (MoveToFront called while holding RLock)
 
   Previous write at 0x00c00010e2c0 by goroutine 9:
     container/list.(*List).move()
     container/list.(*List).MoveToFront()
-    github.com/loia5tqd001/go-concurrency-exercises/02-race-in-cache.(*KeyStoreCache).Get()
-        main.go:36 (the other concurrent RLock holder)
+    .../02-race-in-cache.(*KeyStoreCache).Get()
+        main.go:49   (concurrent RLock holder)
   ```
 
   Two goroutines can hold `RLock()` together. That is what `RWMutex` does.
@@ -107,9 +107,9 @@ the first load ends. Each goroutine then calls the database. A test run
 shows:
 
 ```
-check_test.go:33: Incorrect cache size 99
-check_test.go:36: Incorrect pages size 1490
-check_test.go:39: Too much db uses 1500
+check_test.go:53: Incorrect cache size 99
+check_test.go:56: Incorrect pages size 1490
+check_test.go:59: Too much db uses 1500
 ```
 
 Every call reloads from the database. Duplicate misses also add many list
@@ -124,6 +124,8 @@ step. Protecting only the map and list changes is not enough.
 The simplest fix uses one `sync.Mutex`. It protects all of `Get`,
 including `k.load(key)`. This stops two goroutines from loading the same
 key. The cost is that all cache access runs one call at a time.
+
+Keep `Loader` and `main()` from `main.go` unchanged below.
 
 ```go {22,38,39}
 package main
@@ -184,18 +186,13 @@ func (k *KeyStoreCache) Get(key string) string {
 }
 ```
 
-**Verified:** `go vet ./...` is clean. `go test -race -count=5 ./...`
-passes 5/5 with correct results from `TestMain`, `TestLRU`, and
-`TestConcurrentHits`.
-
 The lock is held during `k.load`. Every miss waits for every other miss
-and hit. Total time is about `(number of distinct keys) × (DB latency)`.
-Here that is `100 keys × 20ms ≈ 2s` per `TestMain` run.
+and hit. Total time is about `(distinct keys) × (DB latency)`, or
+`100 × 20ms ≈ 2s` for `TestMain`.
 
-Under `-race` on go1.25.6/darwin-arm64, each run measured about
-2.16–2.20s. `TestMain` and `TestLRU` took about 4.3s together. This
-passes the README's 30s and 5s limits. The margin is thin. More keys or a
-slower database will make this lock the bottleneck.
+With `TestLRU` included, total time is around 4s. That passes the
+README limits, though a slower database would make this lock a clear
+bottleneck.
 
 ## Approach 2: per-key load deduplication ("singleflight"), lock released during the DB call
 
@@ -205,7 +202,8 @@ load at the same time.
 
 Each key can load only once. Track running loads per key. If a key is
 already loading, another caller waits for that load. This is the same
-idea as `golang.org/x/sync/singleflight`, written by hand.
+idea as [35-singleflight](../35-singleflight), implemented by hand. Keep
+`Loader` and `main()` from `main.go` unchanged:
 
 ```go {34,55,59,63,64,68,82}
 package main
@@ -294,9 +292,9 @@ func (k *KeyStoreCache) Get(key string) string {
 }
 ```
 
-**Verified:** `go vet ./...` is clean. `go test -race -count=5 ./...`
-passes 5/5 with correct results. `TestMain` took about 0.02–0.03s, against
-about 2.1s for Approach 1. The 100 key loads now run at the same time.
+`TestMain`, `TestLRU`, and `TestConcurrentHits` all pass under
+`go test -race`. `TestMain` finishes in roughly 20–30ms instead of 2s,
+because all 100 distinct key loads run concurrently.
 
 This adds code but gives a real gain. More keys no longer slow the cache
 linearly. Both approaches pass here. Approach 2 scales better.

@@ -5,6 +5,12 @@ import { runGo, startGo } from "./go.ts";
 
 export type BuildMode = "test" | "run" | "check";
 
+export function testArgv(id: string, only?: string): string[] {
+  const argv = [`${id}.test`, "-test.paniconexit0", "-test.timeout=10m0s", "-test.v=true", "-test.parallel=8"];
+  if (only) argv.push(`-test.run=^${only}$`);
+  return argv;
+}
+
 export interface SourceFile {
   name: string;
   content: string;

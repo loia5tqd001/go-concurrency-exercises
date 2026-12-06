@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { Toolchain, runBinary, type SourceFile } from "../src/runner/toolchain.ts";
+import { Toolchain, runBinary, testArgv, type SourceFile } from "../src/runner/toolchain.ts";
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (name: string) => {
@@ -92,7 +92,7 @@ for (const ex of index.exercises) {
   let out = "";
   t = performance.now();
   const code = await runBinary(res.binary, {
-    argv: [`${ex.id}.test`, "-test.timeout=10m0s", "-test.v"],
+    argv: testArgv(ex.id),
     dir,
     files,
     onOutput: (_, b) => (out += new TextDecoder().decode(b)),

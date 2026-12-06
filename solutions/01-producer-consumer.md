@@ -49,24 +49,9 @@ before `consumer` starts. The costs add up:
 - Consumer: 5 calls to `IsTalkingAboutGo()` × 330ms ≈ 1.65s
 - Total: ≈ 3.57s
 
-Measured in a scratch build: **3.582s**. This matches the README's
-"Before" figure of 3.58s.
-
-Now run both stages at the same time. Pass tweets one at a time. The total
-time is about `(one stream read) + (5 × max(read, process))`. It depends
-on the slower cost per item, not their sum:
-
-- 1st tweet ready at 320ms, consumer finishes it at 650ms
-- 2nd tweet ready at 640ms (queued), consumer finishes at 980ms
-- ... and so on, landing the last item at ≈ 1.97s
-
-Measured for the overlapping version below: **1.976s**. This almost
-matches the README's "After" figure of 1.977756255s.
-
-The `Stream` has a strict rule. `mockstream.go` says it is "not
-threadsafe," and `Next()` changes `s.pos` through a pointer receiver.
-Only one goroutine may call `stream.Next()`. Keep the producer side
-single-threaded. This keeps both designs race-free without a mutex.
+`Stream` is not thread-safe, and `Next()` changes `s.pos` through a
+pointer receiver. Only one goroutine may call `stream.Next()`. Both
+designs keep the producer single-threaded, so neither needs a mutex.
 
 ## Approach 1: producer returns a channel, consumer ranges over it
 
@@ -123,26 +108,22 @@ Why this works:
   next item. They run at the same time, but the slower stage controls
   throughput.
 
-**Verified** in a scratch copy, not the live `01-producer-consumer/`
-directory:
-
-- `go run .` prints all 5 lines in order. It reports
-  `Process took 1.976337959s`. The starting version reports
-  `Process took 3.582158667s`.
-- `go run -race .` reports no data race.
-- A temporary test showed the first tweet after about 320ms. This is one
-  stream read, not all five.
+Running `producer` and `consumer` at the same time lowers the runtime from
+3.58s to about 1.98s. The slower stage sets the pace: one initial 320ms
+read plus five overlapping steps. `check_test.go` verifies both exact
+output order and the 2.5s time budget.
 
 A buffered channel does not help here. The consumer is slower, at 330ms
 against 320ms. A buffer can let the producer submit a little sooner. The
 last tweet still finishes at about 1.97s. Buffering helps when the
 producer is faster than a bursty consumer.
 
-## Approach 2: fan-out to multiple consumer workers (alternative)
+## Approach 2: fan-out to multiple consumer workers (unordered contrast)
 
-This design keeps the single producer, since `Stream` is not thread-safe.
-It starts several consumer goroutines. They all read from the same
-channel. A `sync.WaitGroup` waits for them all.
+This design keeps one producer because `Stream` is not thread-safe. It
+starts several consumer goroutines reading from one channel. That makes
+it unsuitable for `check_test.go` because multiple consumers lose tweet
+order. It still shows when fan-out helps:
 
 ```go {17,35,37,39}
 func producer(stream Stream) <-chan *Tweet {
@@ -193,19 +174,15 @@ Many goroutines can range over one channel. Each value goes to only one
 goroutine. No two workers process the same tweet. `wg.Wait()` in `main`
 waits until all workers finish.
 
-**Verified** in the same scratch copy. It builds, `go vet` is clean, and
-`go run -race .` reports no race. The output is correct. It reports
-`Process took ~1.935s`. Three runs gave 1.9348s, 1.9346s, and 1.9354s.
+Two caveats make this a poor fit here:
 
-Two caveats:
-
-- **It barely helps here.** The time is about 1.935s, against 1.976s for
-  one consumer. The producer is the bottleneck at 320ms per item. More
-  consumers cannot make it read faster. Use this pattern when the
-  consumer is slower.
-- **It does not keep output order.** Several readers can return values in
-  any order. The sample run kept order by chance. A different run may
-  print in another order. That is not a bug.
+- **It barely helps here.** The runtime stays near 1.94s, compared to
+  1.98s for one consumer. The producer still needs 320ms per read, so it
+  remains the bottleneck. Fan-out helps when the consumer is much slower.
+- **It breaks output order.** Concurrent consumers finish in any timing
+  order. A run that prints out of order fails
+  `TestMainProducesCorrectOutput` in `check_test.go`. Keep one consumer
+  here, or tag and reorder results after processing.
 
 ## Key takeaways
 

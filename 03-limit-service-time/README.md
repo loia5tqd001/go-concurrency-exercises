@@ -1,83 +1,75 @@
 # Limit Service Time for Free-Tier Users
 
-Each free user gets 10 seconds of processing time total. This limit
-covers all requests, not each request. Premium users have no limit.
+A mock server ([mockserver.go](./mockserver.go)) simulates users sending
+video jobs. Each free user gets 10 seconds of processing time total
+across all requests. Premium users have no limit.
 
-Go cannot force a goroutine to stop. The code can stop waiting for the
-work. The work may still run in the background. `HandleRequest` receives
-a `*User`:
+`HandleRequest` runs `process` for a `*User`. It returns `true` if
+`process` finishes within quota, and `false` if the quota runs out. Go
+cannot forcibly kill a running goroutine, so `HandleRequest` stops
+waiting once the timer fires:
 
 ```
 HandleRequest(process, u)
         │
         ▼
-  premium user? ──yes──▶ process() runs to completion, however long -
-        │                never killed, ok=true
+  premium user? ──yes──▶ process() finishes, ok=true
         │no
         ▼
-  free user: remaining lifetime quota (10s total, all calls combined)
+  free user: remaining quota (10s total across all calls)
         │
-        ├──▶ finishes before quota runs out ──▶ ok=true, credits the
-        │                                       time it actually used
-        │
-        └──▶ hits the lifetime mark mid-run ──▶ cut loose right there,
-                                                ok=false, credits only
-                                                time actually burned -
-                                                process keeps running
-                                                anyway, orphaned
+        ├──▶ finishes in time ──▶ ok=true, charges used time
+        └──▶ hits quota limit ──▶ returns ok=false at once,
+                                  charges remaining time
+                                  (process finishes in background)
 ```
 
-Right now `HandleRequest` does none of this. It calls `process()` and
-waits for it. It always returns `true`:
-
-```go
-func HandleRequest(process func(), u *User) bool {
-	process()
-	return true
-}
-```
-
-There is no timeout and no quota tracking. A free request always runs
-to the end.
+Right now `HandleRequest` in [main.go](./main.go) ignores both user type
+and quota. It runs `process()` inline and always returns `true`.
 
 ## The double-spend trap
 
-Requests for one user can overlap. Checking the quota and using it
-must happen as one safe step:
+Requests for one user can overlap. Checking the quota and recording
+used time must happen safely together:
 
 ```
-request A: check remaining (10s left) ──▶ ... sleeps 6s ...
-request B: check remaining (10s left) ──▶ ... sleeps 6s ...
-                     both saw room - together they need 12s of a 10s quota
+request A: sees 10s left ──▶ ... sleeps 6s ...
+request B: sees 10s left ──▶ ... sleeps 6s ...
+           both saw room ─▶ 12s spent on a 10s quota
 ```
 
-Two 6 second requests must not both pass a 10 second quota.
+Two 6-second requests must not both pass a 10-second quota. Yet a 1s call
+and an overlapping 2s call both succeed. Together they use only 3s.
 
 ## Your task
 
-Fix `HandleRequest` so that:
-
-- Premium users have `u.IsPremium == true`. They always run `process`
-  to the end.
-- Free users get 10 seconds total across all calls.
-- Stop a free request exactly when its quota reaches the limit.
-- Count only the time the request actually used.
-- Make calls for the same user safe to run at the same time.
-- Judge each request against real usage so far. Do not reserve the rest
-  of the quota just because another request is running.
-
-Keep the `HandleRequest` signature. You may add private fields to
-`User`. You may choose the type of `TimeUsed`. An `int64` of seconds
-is not precise enough for a partial call. Keyed test literals such as
-`&User{ID: 1, IsPremium: false}` still work.
+Update `User` and `HandleRequest` in [main.go](./main.go) to pass all
+tests in [check_test.go](./check_test.go):
 
 ```go
 func HandleRequest(process func(), u *User) bool
 ```
 
+- Keep `ID`, `IsPremium`, and exported `TimeUsed` on `User` so keyed
+  literals like `&User{ID: 1, IsPremium: false}` keep compiling. You may
+  change `TimeUsed` from `int64` to `time.Duration` for sub-second
+  accuracy, and add unexported fields.
+- Premium users (`u.IsPremium == true`) always run `process` to
+  completion and return `true`.
+- Free users share a 10-second lifetime quota across all requests. Return
+  `true` when `process` finishes in time, and `false` when killed or
+  rejected.
+- Once quota reaches zero, return `false` right away (under 500ms)
+  without waiting for `process`.
+- Serialize or coordinate calls per user based on actual elapsed time,
+  not worst-case guesses.
+
 ## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```
+
+The browser runner has no race detector, so run `go test -race` locally
+too.

@@ -1,6 +1,7 @@
 import type { ExerciseSummary } from "../data.ts";
-import { onLinkClick, routePath } from "../router.ts";
+import { navigate, onLinkClick, routePath } from "../router.ts";
 import type { Status } from "../storage.ts";
+import { openDoor } from "../viz/doorIntent.ts";
 import { hasViz } from "../viz/registry.ts";
 import { CheckIcon, VisualisationIcon } from "./icons.tsx";
 
@@ -31,9 +32,17 @@ export function DocTabs({ summary, tab, status }: Props) {
         </span>
       )}
       {hasViz(id) && (
-        <span className="badge visualisation" title="This exercise has an animation">
+        <button
+          type="button"
+          className="badge visualisation badge-btn"
+          title="Open the animation for this exercise"
+          onClick={() => {
+            if (tab !== "problem") navigate(routePath({ id, tab: "problem" }));
+            openDoor({ exercise: id, tier: "today", step: 0 });
+          }}
+        >
           <VisualisationIcon width={11} height={11} /> visual
-        </span>
+        </button>
       )}
       <span className={`badge diff-${summary.difficulty}`}>{summary.difficulty}</span>
       {status === "passed" && (

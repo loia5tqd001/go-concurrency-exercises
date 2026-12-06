@@ -1,37 +1,30 @@
 # Load Shedding: Reject Fast Instead of Blocking the Hot Path
 
-`Queue` is a fixed-size worker pool. It processes `Job`s sent with
-`Submit`. Think of a telemetry client. Each request calls `Submit` to
-record a metric. A background pool groups and sends the metrics. This
-continues while the process runs. One rule is strict: recording a
-metric must not slow the request.
+`Queue` in [main.go](./main.go) is a fixed-size worker pool processing
+`Job`s sent via `Submit`. Think of a telemetry client where requests call
+`Submit` to record metrics. Meanwhile, a background pool batches and ships
+metrics asynchronously. Recording a metric must never slow down a
+request.
 
 ```
-today:  Submit(job) ──▶ jobs <- job ──▶ blocks until a worker frees up
-                                          (the REQUEST waits on the
-                                           METRIC - backwards)
+today: Submit(job) ─▶ jobs <- job ─▶ waits for room if full
 
-goal:   Submit(job) ──▶ room right now? ──yes──▶ queued, returns instantly
-                              │
-                              no
-                              ▼
-                         return ErrOverloaded instantly - caller drops
-                         the metric and moves on, unslowed
+goal:  Submit(job) ─▶ room right now? ─▶ yes ─▶ queued at once
+                          │
+                         no ─▶ return ErrOverloaded at once
 ```
 
-Today, `Submit` does a blocking send on a bounded channel. When the
-channel and every worker are full, the next `Submit` waits. It waits
-for something to free up. This is not a deadlock because workers are
-still draining. But it is exactly what a hot path cannot do. The caller
-does not know how long the wait will last. Every millisecond of waiting
-delays the real request.
+Today, `Submit` sends synchronously on a bounded channel. When the buffer
+and workers are full, the next `Submit` blocks waiting for room, stalling
+the caller's hot path.
 
 ## Your task
 
-Make `Submit` fail fast. When `jobs` has no room, return
-`ErrOverloaded` at once. Never wait for room.
+Fix `Submit` in [main.go](./main.go) so all tests in
+[check_test.go](./check_test.go) pass. When `jobs` has no room right
+now, return `ErrOverloaded` immediately instead of waiting.
 
-Keep the exported surface the same:
+Keep these signatures unchanged:
 
 ```go
 func NewQueue(workers, capacity int) *Queue
@@ -42,34 +35,32 @@ You should not need to change `Job` or `worker`.
 
 ## Contrast with 18's backpressure
 
-[18](../18-bounded-pipeline-backpressure) is the mirror image. There,
-the producer is supposed to feel the slowdown. Blocking is correct.
-Here, the caller has a better option when the queue is full. It can
-drop the metric, retry on a cheaper path, or degrade. Blocking is
-wrong.
+[18](../18-bounded-pipeline-backpressure) is the mirror image. Both
+exercises use a bounded channel feeding workers, yet answer saturation
+in opposite ways. In 18, the producer exists to feed the pipeline, so
+slowing it is healthy backpressure. Here, hot-path callers must drop
+telemetry or degrade instead of waiting on a full queue.
 
-Both exercises use a bounded channel and a fixed worker pool. The
-full-queue answer is opposite. The right answer depends on whether the
-caller should wait.
+<details>
+<summary>Hint, if you're stuck</summary>
 
-## Hint, if you're stuck
+`select` with a `default` branch tries a channel send once without
+waiting:
 
 ```go
 select {
 case ch <- v:
 	// sent
 default:
-	// nobody was ready RIGHT NOW - do this instead
+	// nobody ready right now
 }
 ```
 
-`select` with `default` tries the send once. If the channel cannot
-accept the send right now, `default` runs. It does not wait. This is
-the standard try-without-waiting idiom.
+</details>
 
 ## Test your solution
 
 ```
 go test
-go test --race
+go test -race
 ```

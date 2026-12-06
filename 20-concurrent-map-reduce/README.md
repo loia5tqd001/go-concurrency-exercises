@@ -1,30 +1,37 @@
 # Concurrent Map-Reduce: Parallel Word Count
 
-`WordCount` counts words across many text chunks. It uses map-reduce.
-The map phase counts each chunk on its own. The reduce phase merges all
-the counts. Two goroutines must never write to the same map at the same
-time.
+`WordCount` counts words across many text chunks using map-reduce. In
+the map phase, goroutines count words per chunk in separate local Go
+`map[string]int` values. In the reduce phase, one goroutine merges all
+partial counts. Two goroutines must never write to one Go map together.
 
-Today, `WordCount` handles chunks one at a time. It puts every chunk's
-words into one shared map. The result is correct. But the chunks cannot
-run together. Each chunk also waits for `time.Sleep(ProcessDelay)`
-before the next chunk starts.
+Today in [main.go](./main.go), `WordCount` scans chunks one by one into a
+single shared map, waiting `time.Sleep(ProcessDelay)` from
+[mockchunks.go](./mockchunks.go) between chunks:
 
 ```
-today: 1 goroutine, 10 chunks x 30ms each            ~300ms wall clock
-  chunk0 ─30ms─▶ chunk1 ─30ms─▶ ... ─▶ chunk9 ─30ms─▶ result map
+today: 1 goroutine, 10 chunks × 30ms (~300ms)
+  chunk0 ─▶ chunk1 ─▶ ... ─▶ chunk9 ─▶ result map
 
-goal: 10 map goroutines, then 1 reduce goroutine       ~30ms wall clock
-  chunk0 ─30ms─▶ local map0 ─┐
-  chunk1 ─30ms─▶ local map1 ─┤
-     ...                     ├─▶ reduce (1 goroutine) ──▶ result map
-  chunk9 ─30ms─▶ local map9 ─┘
+goal: 10 map goroutines + 1 reduce step (~30ms)
+  chunk0 ─▶ local map0 ─┐
+  ...                   ├─▶ reduce (1 goroutine) ─▶ result map
+  chunk9 ─▶ local map9 ─┘
 ```
 
-Your task is to make `WordCount` use true map-reduce. Chunk work must
-overlap. Each map must use its own result. The reduce phase starts after
-all maps finish. It then merges the maps without a race. Keep the
-signature the same:
+## Your task
+
+Rewrite `WordCount` in [main.go](./main.go) to pass all tests in
+[check_test.go](./check_test.go):
+
+- Run chunks concurrently in the map phase while keeping
+  `time.Sleep(ProcessDelay)` inside each chunk worker (`< 100ms` budget).
+- Give each chunk worker its own local Go `map[string]int`. Do not
+  share a mutable map across map workers.
+- Merge all local partial maps into one result map after all map workers
+  finish.
+
+Keep this signature:
 
 ```go
 func WordCount(chunks []string) map[string]int
@@ -32,9 +39,10 @@ func WordCount(chunks []string) map[string]int
 
 ## Test your solution
 
-The tests must pass:
-
 ```
 go test
-go test --race
+go test -race
 ```
+
+Run `go test -race` locally too, since the browser runner has no race
+detector for shared map writes.

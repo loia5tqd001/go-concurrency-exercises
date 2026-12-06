@@ -1,4 +1,4 @@
-# A bounded pipeline with backpressure
+# Bounded Pipeline with Backpressure — Suggested Solutions
 
 > **Spoiler warning.** This file has a full solution for `18-bounded-pipeline-backpressure/`. Try the exercise first. Come back if you get stuck.
 
@@ -42,7 +42,7 @@ The naive version reports a `maxGap` of 19. Item 19 is produced before any item 
 
 ```
 --- FAIL: TestRunPipelineAppliesBackpressure (0.00s)
-    check_test.go:109: max gap between how far production got ahead of consumption = 19, want <= 5 ...
+    check_test.go:83: max gap between how far production got ahead of consumption = 19, want <= 5 - looks like the producer is racing ahead of the slow consumer instead of waiting for buffer space
 FAIL
 ```
 
@@ -97,7 +97,8 @@ func main() {
 }
 ```
 
-`go test -race -count=3 ./...` passes both tests. The full 20-item run takes about 4.9 to 5.0 seconds. This matches the consumer's fixed 50ms cost per item.
+`go test -race` passes both tests. In fake `synctest` time, the 20 items
+need `20 × 50ms = 1.0s` of simulated consumer work (0.00s real wall time).
 
 In an earlier version, `RunPipeline` called `SlowConsume` directly. Now the caller supplies `consume`, so the caller decides what is slow.
 
@@ -109,7 +110,9 @@ Buffer size is a real choice. Be precise about what it changes. A bigger buffer 
 
 The buffer does not change steady throughput here. The consumer takes 50ms per item and is the only bottleneck. The producer does no real work.
 
-Total time is `itemCount × 50ms` for every buffer size. I checked this. An unbuffered channel and the size-2 default both take about 4.9 seconds under `-race`.
+Total simulated time is `itemCount × 50ms` (`1.0s` for 20 items) for every
+buffer size. Both unbuffered and size-2 channels wait for the same slow
+consumer work.
 
 A buffer cannot make a slower consumer faster. It only changes how much work can wait in memory.
 
@@ -123,8 +126,8 @@ The buffer size changes these tradeoffs:
 
 - Memory and stale data versus jitter tolerance. A larger buffer lets the producer absorb longer bursts.
 - The cost is more unconsumed items in memory. They can be older and less useful.
-- The gap limit grows with buffer size and does not depend on `itemCount`. The naive slice version breaks this rule.
-- I measured these values with `TestRunPipelineAppliesBackpressure`. It uses `itemCount = 20` and `maxGap <= 5`:
+- Buffer size controls how much jitter and memory sit in flight (`maxGap`
+  follows `boundedBufferSize + 1` in `TestRunPipelineAppliesBackpressure`):
 
   | `boundedBufferSize` | max gap observed | test result |
   |---|---|---|
@@ -135,13 +138,9 @@ The buffer size changes these tradeoffs:
   | 5 | 6 | **FAIL** |
   | 6 | 7 | **FAIL** |
 
-The pattern is `maxGap == boundedBufferSize + 1`. The extra item is the one the consumer holds. The gap depends only on buffer size, not `itemCount`.
-
-An unbuffered channel is `boundedBufferSize = 0`. It is still the same design, just at size 0.
-
-It gives the smallest gap. At most one item can be in flight beyond the item the consumer holds. It allows no producer jitter. Every send must meet a receive.
-
-Pick a buffer size based on how much burst you must absorb. Also consider how much memory and stale work you can accept. Do not assume a bigger buffer makes this pipeline faster.
+The pattern is `maxGap == boundedBufferSize + 1` because the consumer also
+holds one active item. An unbuffered channel (`boundedBufferSize = 0`)
+just sits at size 0. Every send waits for a receive, with no extra slots.
 
 ## Why `RunPipeline` is generic, and `consume` (not `RunPipeline`) owns `SlowConsume`
 

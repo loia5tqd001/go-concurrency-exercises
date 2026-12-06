@@ -12,8 +12,8 @@ same time. Two things need fixing:
 2. `Publish` uses a blocking send to each subscriber. One slow subscriber
    can stop all delivery and every future `Publish` call.
 
-The starting `main.go` does not compile against `check_test.go`. The
-`Unsubscribe` method is missing. Writing it is part of the task.
+The starter `Unsubscribe` method in `main.go` is an empty stub.
+Implementing it is part of the task.
 
 ## Why the naive version is wrong
 
@@ -49,8 +49,10 @@ At higher scale, use `map[<-chan Event]chan Event` and
 `subs[(<-chan Event)(ch)] = ch` for O(1) removal. This exercise does not
 need it. A simple scan is fine.
 
-`Unsubscribe` does not close `ch`. The bus only needs to forget the
-channel. Another path may still send to it.
+`Unsubscribe` does not close `ch`. `TestUnsubscribeStopsDelivery` keeps
+reading `ch` with a non-blocking drain and checks buffered delivery. The
+bus only deletes its reference under the lock so no future `Publish`
+sends to `ch`.
 
 ## Approach 1: buffered channels + non-blocking `Publish`, mutex-protected registry
 
@@ -59,14 +61,10 @@ protects it. Each channel has a buffer of 8. `Publish` uses
 `select`/`default`, so a full buffer drops one event for one subscriber.
 `Unsubscribe` takes the same lock and deletes the entry.
 
-```go {38,68-69}
+```go {34,49,64-65}
 package main
 
-import (
-	"fmt"
-	"sync"
-	"time"
-)
+import "sync"
 
 // Event is a single message flowing through the bus.
 type Event struct {
@@ -151,13 +149,8 @@ This design uses one goroutine, `run`, to own the subscriber map.
 There is no `sync.Mutex`. Only one goroutine touches the map, so the code
 does not need lock discipline.
 
-```go {74,101}
+```go {44,69,74-75,95-96}
 package main
-
-import (
-	"fmt"
-	"time"
-)
 
 // Event is a single message flowing through the bus.
 type Event struct {
@@ -272,9 +265,10 @@ Important details:
   does not block inside a case, so those sends finish quickly.
 - This version also needs the `sub == req.ch` comparison.
 
-Tradeoff: this has the same behavior as Approach 1. It adds one goroutine
-and three channels. It removes lock misuse by design. Approach 1 is
-simpler at this scale.
+Tradeoff: this has the same behavior as Approach 1. It adds one
+goroutine and three channels, and `NewEventBus` starts a perpetual `run`
+loop with no `Close` method. That fits these real-clock tests, though
+Approach 1 needs no background goroutine and is simpler here.
 
 ## Key takeaways
 

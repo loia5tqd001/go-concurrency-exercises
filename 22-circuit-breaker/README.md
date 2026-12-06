@@ -1,19 +1,18 @@
-# Protect a Flaky Payment Gateway with a Circuit Breaker
+# Circuit Breaker: Protecting a Flaky Payment Gateway
 
-`CircuitBreaker` wraps calls to a flaky `PaymentGateway` (see
-`mockgateway.go`). The gateway sometimes fails for a while. Today,
-`CircuitBreaker` does not remember past calls:
+`CircuitBreaker` wraps calls to a flaky `PaymentGateway` in
+[mockgateway.go](./mockgateway.go). Right now in [main.go](./main.go),
+every call goes straight to the gateway. Even a failing gateway
+stalls callers and takes more load:
 
 ```
 caller ──▶ Execute ──▶ gateway.Charge ──▶ result
 ```
 
-Every call goes straight to the gateway. This happens even after many
-failures. A down gateway makes every caller wait. It also gets extra
-load while it is already weak.
+## Your task
 
-Turn `Execute` into a three-state breaker. It must be safe for
-concurrent calls:
+Turn `CircuitBreaker` in [main.go](./main.go) into a thread-safe
+three-state breaker that passes all tests in [check_test.go](./check_test.go):
 
 ```
  CLOSED
@@ -22,37 +21,33 @@ concurrent calls:
   OPEN
    │  cooldown (2s) elapses
    ▼
-HALF-OPEN ──── trial succeeds ────▶ CLOSED (fail counter reset to 0)
+HALF-OPEN ─── trial succeeds ───▶ CLOSED (reset fail count)
    │
-   └──── trial fails, cooldown restarts ────▶ OPEN
+   └─ trial fails, new cooldown ─▶ OPEN
 ```
 
-- **Closed** (initial state): calls go to `gateway.Charge`. Each failure
-  adds one to the consecutive-failure count. A success resets the count
-  to 0. After **5 consecutive failures**, the breaker moves to **Open**.
-- **Open**: calls fail at once with `ErrCircuitOpen`. They do not call
-  the gateway. This lasts for a **2 second** cooldown. After the
-  cooldown, the breaker moves to **Half-Open**.
-- **Half-Open**: one trial call may reach the gateway. Other callers get
-  `ErrCircuitOpen` while it runs. A success moves the breaker to
-  **Closed** and resets the failure count to 0. A failure moves it back
-  to **Open**, and a new cooldown starts.
+- **Closed** (initial): send calls to `gateway.Charge`. Reset the failure
+  count on success. After **5 consecutive failures**, move to **Open**. Do
+  **not** hold the breaker lock across `gateway.Charge`, so concurrent Closed
+  calls never serialize behind slow calls.
+- **Open**: reject calls immediately with `ErrCircuitOpen` without calling
+  the gateway. After **2 seconds** of cooldown, transition to
+  **Half-Open**.
+- **Half-Open**: admit one trial call; reject other callers with
+  `ErrCircuitOpen` while it runs. Success closes the breaker; failure
+  reopens it with a fresh 2s cooldown.
+- Keep `ErrCircuitOpen` exported so callers match with `errors.Is`.
 
-Keep the signatures the same:
+Keep these signatures:
 
 ```go
 func NewCircuitBreaker(gateway *PaymentGateway) *CircuitBreaker
 func (cb *CircuitBreaker) Execute(amountCents int) error
 ```
 
-Add unexported state for the current state, failure count, and cooldown
-deadline. Export a sentinel `var ErrCircuitOpen = errors.New(...)`.
-Callers can check it with `errors.Is`.
-
 ## Test your solution
 
-The tests must pass:
 ```
 go test
-go test --race
+go test -race
 ```

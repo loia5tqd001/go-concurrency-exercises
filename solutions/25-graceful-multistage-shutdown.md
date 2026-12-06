@@ -1,4 +1,4 @@
-# Graceful Shutdown: Knowing When All Workers Have Finished - Suggested Solutions
+# Graceful Multi-Stage Shutdown: Knowing When a Worker Pool Has REALLY Finished — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `25-graceful-multistage-shutdown/`. Try the exercise first. Come back if you are stuck or want to compare approaches.
 
@@ -36,25 +36,23 @@ The code creates and immediately closes `done`. This has no connection to the wo
 
 The caller may then close a resource that `process` uses. That resource could be a file, database connection, or socket. Workers may still be handling jobs. The in-flight work can then fail or be lost.
 
-Verified: the naive `main.go` fails the timing tests:
+The naive `main.go` fails both completion tests:
 
 ```
 === RUN   TestStartProcessesEveryJob
-    check_test.go:82: done closed with 0/20 jobs actually processed; done must only close once every submitted job has been FULLY processed, not merely received off the jobs channel
+    check_test.go:61: done closed with 0/20 jobs actually processed; done must only close once every submitted job has been FULLY processed, not merely received off the jobs channel
 --- FAIL: TestStartProcessesEveryJob (0.00s)
 === RUN   TestStartDoesNotDoubleProcessOrDropJobs
 --- PASS: TestStartDoesNotDoubleProcessOrDropJobs (0.01s)
 === RUN   TestDoneWaitsForInFlightProcessCall
-    check_test.go:208: done closed while a worker was still inside process() - done must only close once every submitted job has FULLY finished, not merely been received off jobs
+    check_test.go:166: done closed while a worker was still inside process() - done must only close once every submitted job has FULLY finished, not merely been received off jobs
 --- FAIL: TestDoneWaitsForInFlightProcessCall (0.00s)
 FAIL
 ```
 
 `done` closes with **zero** of the 20 jobs processed. It also closes while a worker is blocked inside `process()`. Both cases show that the signal fires too early.
 
-`TestStartDoesNotDoubleProcessOrDropJobs` still passes. It checks collected results instead of trusting `done`. The naive workers do process every job eventually. The processing is correct, but the completion signal is wrong.
-
-`check_test.go` also runs `TestStartProcessesEveryJob`. That test checks the core completion rule.
+`TestStartDoesNotDoubleProcessOrDropJobs` still passes because it collects all processed jobs without trusting `done`. The workers do process every job eventually; only the completion signal is wrong.
 
 ## Approach 1: `sync.WaitGroup` + a small closer goroutine
 
@@ -98,15 +96,12 @@ func Start(jobs <-chan int, process func(item int)) <-chan struct{} {
 
 Design notes:
 
-- **Call `wg.Add(1)` before each `go func(){...}()`.** Use the calling goroutine. This is the safe `sync.WaitGroup` order. Calling `Add` inside the new goroutine can race with `Wait()` and its zero count.
-- **Write the call as `go func() {...}()`.** Both forms start the same goroutine.
+- **Call `wg.Add(1)` on the calling goroutine before `go func() { ... }()`**. Calling `Add` inside the new goroutine can race with `wg.Wait()` seeing zero.
 - **Put `defer wg.Done()` at the top of each worker.** Use `defer` so it always runs. The `range` loop ends after `jobs` closes and drains. The last `process` call finishes before the deferred `Done()` runs.
 - **Use a separate goroutine for `wg.Wait()` and `close(done)`.** `Start` must return immediately. The wait has to run beside the caller.
 - **Close `done`; do not send a value.** Readers use `<-done`. Closing lets any number of readers observe the event. A closed channel also never blocks later readers.
 
-**Verified:** `gofmt -l` and `go vet ./...` are clean. `go test -race -count=5 ./...` passes repeatedly.
-
-The runs include `TestStartDoesNotDoubleProcessOrDropJobs`, which tests 50 jobs for drops and duplicates. They also include `TestDoneWaitsForInFlightProcessCall`, which confirms that `done` does not fire during `process()`.
+All three tests pass under `go test -race`, including `TestStartDoesNotDoubleProcessOrDropJobs` and `TestDoneWaitsForInFlightProcessCall`.
 
 ## Approach 2: the exercise-16 `Group` pattern instead of a bare `WaitGroup`
 
@@ -186,7 +181,7 @@ Design notes and differences from Approach 1:
 - **Each worker must return an `error`.** This exercise cannot fail, so each worker ends with `return nil`. `_ = g.Wait()` throws away the `nil` result. This is the cost of reusing a general-purpose group.
 - **Use this version to reuse code.** It does not improve this exercise. If your codebase already has an `errgroup`-style `Group`, reuse it. For one simple wait, use `sync.WaitGroup`.
 
-**Verified:** `gofmt -l` and `go vet ./...` are clean. `go test -race -count=5 ./...` passes repeatedly. The runs include all three tests.
+All three tests pass under `go test -race`.
 
 ## Key takeaways
 

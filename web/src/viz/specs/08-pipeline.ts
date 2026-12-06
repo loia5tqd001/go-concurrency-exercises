@@ -98,7 +98,7 @@ export default defineViz({
   schema: 3,
   exercise: "08-pipeline",
   // One README fence draws both states, so both Problem tiers pin it.
-  diagrams: { today: "fnv1a:ecdd6dc8", goal: "fnv1a:ecdd6dc8" },
+  diagrams: { today: "fnv1a:72b83cbf", goal: "fnv1a:72b83cbf" },
   constants: K,
   scenes: [
     {

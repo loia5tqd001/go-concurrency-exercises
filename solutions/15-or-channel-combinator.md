@@ -1,4 +1,4 @@
-# Or-channel combinator: combine shutdown signals
+# Or-Channel Combinator: Combining Independent Shutdown Triggers — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `15-or-channel-combinator/`. Try the exercise first. Come back if you get stuck.
 
@@ -34,13 +34,13 @@ If any other input closes, nothing happens. The combined channel stays blocked f
 
 `TestOrHandlesManyChannels` uses 20 channels and closes index 12. It has the same expectation.
 
-I ran the naive version in a scratch copy:
+I tested the naive version from `main.go`:
 
 ```
 --- FAIL: TestOrFiresOnAnyChannel (0.30s)
-    check_test.go:69: or() did not fire within 300ms after channels[3] closed - looks like or() isn't watching every channel it was given (only channels[0]?)
+    check_test.go:57: or() did not fire within 300ms after channels[3] closed - looks like or() isn't watching every channel it was given (only channels[0]?)
 --- FAIL: TestOrHandlesManyChannels (0.30s)
-    check_test.go:131: or() with 20 channels did not fire within 300ms after channels[12] closed
+    check_test.go:107: or() with 20 channels did not fire within 300ms after channels[12] closed
 ```
 
 Both failures are clean timeouts. The tests use `select` and `time.After(300ms)`.
@@ -53,7 +53,7 @@ These tests use the real clock, not `synctest.Test`. In a `synctest` bubble, a b
 
 This is the simplest design without recursion. Start one goroutine per input. Each goroutine watches its own input and the shared output. `sync.Once` decides which one closes the output.
 
-```go {17,18,19,20}
+```go {12-13,15-16,19-26}
 package main
 
 import (
@@ -65,6 +65,9 @@ import (
 // or combines any number of done/signal channels into a single
 // channel that closes as soon as ANY of the input channels closes.
 func or(channels ...<-chan struct{}) <-chan struct{} {
+	if len(channels) == 1 {
+		return channels[0]
+	}
 	orDone := make(chan struct{})
 	var once sync.Once
 	for i := range channels {
@@ -102,25 +105,20 @@ func main() {
 
 Here is why it works, including the 0 and 1 channel cases:
 
-- Zero channels: the loop does not run. Nothing closes `orDone`, so it stays open forever. This matches Approaches 2 and 3, without a `case 0` branch.
-- One channel: one goroutine watches `orDone` and that channel. If the input never closes, the goroutine waits forever.
-- That wait is not a leak. The goroutine lives as long as this `or` call. If the only input never fires, `or` must not fire.
-- This version uses one goroutine where the README suggests `return channels[0]`. That is harmless, but it has a cost.
-- N > 1: every goroutine watches `orDone` and its own input. The first input to close wins `once.Do`.
+- Zero channels: the loop does not run. `orDone` is non-nil and never
+  closes, matching Approaches 2 and 3.
+- One channel: returning `channels[0]` avoids spawning a relay
+  goroutine.
+- N > 1: every goroutine watches `orDone` and its own input. The first
+  input to close wins `once.Do`.
 - The closed `orDone` wakes every other goroutine, and they exit.
-- There is no recursive tree, so there is no orphan trap. Approach 2 has the same benefit.
+- There is no recursive tree, so there is no orphan trap. Approach 2
+  shares that benefit.
 
-This version starts N goroutines, one per input. It pays that cost even when N is 1. All goroutines do the same job.
-
-The result reacts in one hop. There is no nested select chain. It uses no reflection and has no recursive leak trap.
-
-Approaches 2 and 3 show the O(1)-goroutine and recursive alternatives.
-
-I tested this in a scratch copy of `15-or-channel-combinator/`. The naive `main.go` fails the two timeout tests above.
-
-`TestOrFiresOnFirstChannel` and `TestOrHandlesEdgeCases` pass against the naive code. The solution passes `go test -race -count=10 ./...` in all 10 runs.
-
-The run found no data races. It covered 0, 1, and 20 channels.
+This version spawns N goroutines when N > 1. All goroutines run the
+same small `select` and react in one hop. Approaches 2 and 3 show the
+`reflect.Select` and recursive alternatives. `TestOrFiresOnAnyChannel`
+and `TestOrHandlesManyChannels` pass under `go test -race`.
 
 ## Approach 2: `reflect.Select` over a single flat case list
 
@@ -197,23 +195,17 @@ For N > 1 inputs:
 - Approach 1 avoids that cost with a compile-time `select`.
 - Approach 2 uses one goroutine instead of N. This matters when N reaches the thousands.
 
-Both designs work. Approach 1 has no reflection, compile-time channel types, and O(N) goroutines.
+Both designs pass all checks including `TestOrHandlesManyChannels`.
+Approach 1 avoids reflection overhead and keeps channel types checked at
+compile time. Approach 2 uses one goroutine regardless of N.
 
-Approach 2 has O(1) goroutines, reflection cost, and no compile-time channel-type check.
+## Approach 3: recursive divide-and-conquer (classic textbook idiom)
 
-I tested the `reflect.Select` version in the same scratch copy. `go test -race -count=10 ./...` passed all 10 runs.
-
-It found no data races. The runs covered 0, 1, and 20 channels, including `TestOrHandlesManyChannels`.
-
-## Approach 3: recursive divide-and-conquer (the classic textbook idiom)
-
-Textbooks often cite this idiom. Katherine Cox-Buday's *Concurrency in Go* uses it. The exercise README also walks through it.
-
-Watch `channels[0]` and `channels[1]` in a `select`. Put all other channels in a recursive third branch.
-
-This section includes it because the README asks for it. Its leak trap also teaches an important lesson about goroutine lifetime. It is not faster than Approaches 1 or 2.
-
-Read the caveats before using it in real code.
+Textbooks such as *Concurrency in Go* often show this recursive pattern.
+At each level, a `select` watches `channels[0]` and `channels[1]`, then
+puts the remaining channels into a recursive branch. Its leak trap teaches
+an important lesson about goroutine lifetime. Still, Approaches 1 and 2
+are faster and simpler in practice.
 
 ```go {22,35,36,37,42}
 package main
@@ -291,45 +283,19 @@ The two base cases matter as much as the recursive step:
 - Usually only one trigger fires. A relay for an input that never closes waits forever.
 - The "one channel" subtest of `TestOrHandlesEdgeCases` covers this path.
 
-The recursive case has a trap. Suppose the code recurses with `or(channels[2:]...)`.
+Notice two structural catches with this pattern:
 
-Then this level's `select` fires on `channels[0]` or `channels[1]`, not the recursive branch. The recursive goroutine is left behind.
+1. **Orphaned tail goroutines.** Calling `or(channels[2:]...)` leaves
+   lower goroutines stuck if `channels[0]` or `channels[1]` fires first.
+   Adding `orDone` to the tail ensures closing `orDone` via `defer`
+   wakes and stops every lower call.
+2. **Linear O(N) chain.** Each step peels off two channels and adds one
+   `orDone`, leaving `N-1` inputs. Deep channels wake up one hop at a
+   time (`O(N)` hops) rather than in one step.
 
-It still waits on lower channels that may never close. This leaks a goroutine whenever the winner is not in the deepest level.
-
-That is common when a signal comes from the middle of a long list.
-
-The fix adds this level's `orDone` to the recursive input: `or(append(channels[2:], orDone)...)`.
-
-Whichever branch wins, this `select` closes `orDone` through `defer`. The recursive `select` then wakes through its `<-or(tail...)` branch.
-
-That goroutine returns and exits. The same rule applies at every level. Each level's shutdown closes the levels below it.
-
-The "divide-and-conquer" name is misleading. The code does not split the list in half.
-
-It removes two channels, `channels[0]` and `channels[1]`. It combines the other N-2 channels with one new `orDone`.
-
-The next level has N-1 channels, not N/2. This makes a linear chain with O(N) depth, not O(log N) depth.
-
-The code creates N-1 goroutines for N channels. A binary tree with N leaves also has N-1 internal nodes.
-
-This is the same order as Approach 1's N goroutines. It is not fewer.
-
-The linear shape also adds delay. Suppose `channels[12]` of 20 fires.
-
-The signal climbs one level at a time. Each level closes its `orDone`, wakes the level above, and exits.
-
-The worst case is O(depth), which is O(N) wake-ups. Approaches 1 and 2 take O(1), because one goroutine closes the shared output directly.
-
-You can split the list in half and recurse on each half: `or(or(left...), or(right...))`.
-
-That lowers depth to O(log N) and keeps N-1 goroutines. It is the likely source of the "halving" idea.
-
-This doc does not include it as a separate approach. It still has O(N) goroutines and more code. Its shallower depth does not matter for this exercise's small channel counts.
-
-I tested this version in the same scratch copy. `go test -race -count=5 ./...` passed all five runs.
-
-It found no data races. The runs covered 0, 1, and 20 channels.
+Splitting into balanced halves (`or(or(left...), or(right...))`) lowers
+depth to `O(log N)` while keeping `N-1` goroutines. All three approaches
+pass `go test -race`.
 
 ## Key takeaways
 

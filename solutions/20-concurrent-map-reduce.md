@@ -1,4 +1,4 @@
-# Concurrent map-reduce: parallel word count
+# Concurrent Map-Reduce: Parallel Word Count — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `20-concurrent-map-reduce/`. Try the exercise first. Come back if you get stuck.
 
@@ -39,7 +39,7 @@ Ten chunks at 30ms each take 300ms in sequence. The test reports that time:
 
 ```
 --- FAIL: TestWordCountConcurrency (0.00s)
-    check_test.go:126: WordCount took 300ms (sequential would take 300ms); want
+    check_test.go:113: WordCount took 300ms (sequential would take 300ms); want
     well under 100ms - looks like chunks are being processed one at a time
     instead of concurrently
 ```
@@ -96,18 +96,18 @@ Here is why this has no race:
 - The old shadowing trick was `i, chunk := i, chunk`. It is no longer needed here.
 - Reduce phase: `wg.Wait()` creates a happens-before edge before the reduce loop.
 - Every `partials` entry is complete and visible when the loop runs. One goroutine runs the reduce, so `result` needs no lock.
-- `wg.Go(func() { ... })` arrived in Go 1.24. It replaces `wg.Add(1)` and `defer wg.Done()`.
+- `wg.Go(func() { ... })` arrived in Go 1.25. It replaces `wg.Add(1)` and `defer wg.Done()`.
 - No manual `Done()` call is needed, so you cannot forget it.
 
-This version passed `go test -race -count=3` in a scratch copy with no flakes. The tests ran in about 0.03s to 0.16s.
-
-`TestWordCountCorrectness`, `TestWordCountConcurrency`, and `TestWordCountRace` all passed. `TestWordCountRace` runs `WordCount` five times over 30 chunks. The race detector reported nothing.
+`TestWordCountCorrectness`, `TestWordCountConcurrency`, and
+`TestWordCountRace` (five 30-chunk passes) all pass under
+`go test -race`.
 
 ## Approach 1b (alternative): channel-of-partials fan-in instead of an indexed slice
 
-The exercise also accepts "fanning the partials in over a channel of maps." This works.
-
-It adds one moving part. You need a `chan map[string]int` and a goroutine that closes it after every map goroutine finishes. The reduce `range` then knows when to stop.
+You can also fan partial maps in through a channel. This adds a
+`chan map[string]int` and a closer goroutine that closes `resultCh` after
+`wg.Wait()` finishes so the reduce `range` loop exits.
 
 ```go {13,18}
 func WordCount(chunks []string) map[string]int {
@@ -141,13 +141,13 @@ func WordCount(chunks []string) map[string]int {
 }
 ```
 
-This version has no race, just like Approach 1. No goroutine writes a map that another goroutine owns. It also passed `go test -race -count=3`.
+This version has no race, just like Approach 1. Because `WordCount` reads
+`resultCh` as partials arrive, reducing overlaps with later mappers.
+`WordCount` still waits for `close(resultCh)` before returning.
 
-Use it when you do not know the partial count upfront. Use it when the reduce side should start before every map finishes.
-
-Neither case applies here. The chunk count is known before the loop. The reduce waits for every partial anyway.
-
-Approach 1 is the better default for this exercise. It has no channel and no closer goroutine.
+Use it when you do not know the chunk count upfront. Here `len(chunks)`
+is known, so Approach 1 needs no extra channel or closer goroutine. Both
+pass `go test -race`.
 
 ## Common mistake to avoid: goroutine-per-chunk writing into ONE shared map
 
@@ -155,7 +155,7 @@ A common wrong fix starts one goroutine per chunk. This passes `TestWordCountCon
 
 It skips local maps. Every goroutine writes to the same shared `result` map:
 
-```go {13}
+```go {12}
 func WordCount(chunks []string) map[string]int {
 	result := make(map[string]int)
 
@@ -163,7 +163,6 @@ func WordCount(chunks []string) map[string]int {
 	wg.Add(len(chunks))
 
 	for _, chunk := range chunks {
-		chunk := chunk
 		go func() {
 			defer wg.Done()
 			time.Sleep(ProcessDelay)
@@ -178,43 +177,29 @@ func WordCount(chunks []string) map[string]int {
 }
 ```
 
-This code looks like it should work. Small inputs can appear to work for several runs.
+This code looks like it should work. Without `-race`, small runs may
+even pass several times in a row. `result[word]++` is a
+read-modify-write, and plain `go test` misses races until map corruption
+happens to strike.
 
-`result[word]++` is a read-modify-write. Go's map code does not always corrupt itself when two goroutines touch it.
-
-The code still has a real data race. Go treats that race as undefined behavior even when a run looks fine.
-
-I tested both cases in a scratch copy. I ran `go test -run TestWordCountRace -count=1` without `-race` eight times. It passed every time.
-
-Then I ran it with `-race`. It failed every time. First it printed data-race warnings, then a fatal runtime error:
+Under `go test -race`, the race detector fails immediately on the
+unprotected concurrent map accesses:
 
 ```
 ==================
 WARNING: DATA RACE
 Read at 0x00c0001806c0 by goroutine 36:
   runtime.mapdelete_fast64()
-      .../internal/runtime/maps/runtime_fast64_swiss.go:502 +0x8c
-  verify20.WordCount.func1()
-      main.go:33 +0xe0
-
-Previous write at 0x00c0001806c0 by goroutine 14:
-  runtime.mapaccess2_faststr()
-      .../internal/runtime/maps/runtime_faststr_swiss.go:162 +0x29c
-  verify20.WordCount.func1()
-      main.go:33 +0x10c
+      .../internal/runtime/maps/runtime_fast64_swiss.go:502
+  .../20-concurrent-map-reduce.WordCount.func1()
+      main.go:33
+...
 ==================
 fatal error: concurrent map writes
 ```
 
-`fatal error: concurrent map writes` comes from Go's runtime map guard. It is not the race detector.
-
-The guard fires when two writers leave the map's internal state inconsistent. The timing must be unlucky. Plain `go test` can run this code all day and see nothing.
-
-`-race` detects the race without waiting for corruption. It tracks memory access and happens-before data.
-
-It needs two unprotected accesses to the same memory, and one must be a write. Every `-race` run failed here.
-
-This is why `TestWordCountRace` exists. It is also why the instructions say to run `go test --race`. A bug can hide under plain `go test` and still reach production.
+Running without `-race` misses the bug until unlucky timing corrupts the
+map. Always run `go test -race`. `TestWordCountRace` stresses this path.
 
 The rule is simple. Never use a shared map without synchronizing access.
 
@@ -282,7 +267,6 @@ func WordCount(chunks []string) map[string]int {
 	wg.Add(len(chunks))
 
 	for _, chunk := range chunks {
-		chunk := chunk
 		go func() {
 			defer wg.Done()
 			time.Sleep(ProcessDelay)
@@ -297,11 +281,9 @@ func WordCount(chunks []string) map[string]int {
 }
 ```
 
-The map uses a hash from word to shard index. It splits across `numShards` independent mutexes.
-
-Writes to different shards do not contend. Writes to the same word use the same shard lock. No global lock is needed.
-
-This version passed `go test -race -count=3` in a scratch copy. Its timings matched Approach 1.
+The map hashes each word to one of `numShards` shard mutexes. Words in
+different shards never contend, while same-word writes serialize cleanly.
+Under `go test -race`, its timings match Approach 1.
 
 Use this design when `len(chunks)` full copies are too large for memory. One example is many chunks with many unique keys.
 
@@ -317,7 +299,7 @@ This exercise uses ten to thirty small chunks and one batch call. Approach 1 is 
 - Starting one goroutine per chunk fixes only the speed test.
 - If those goroutines share one map with no protection, the code has a data race.
 - Plain `go test` can hide that race for many runs. It is still undefined behavior.
-- Use `go test --race`. `TestWordCountRace` is the stress test for this case.
+- Use `go test -race`. `TestWordCountRace` is the stress test for this case.
 - Do not touch shared mutable state without synchronization. Do not ban shared maps.
 - Approach 1 uses local maps and one reduce pass. Approach 2 shares a map with per-key locks.
 - Approach 2 is a real-world option, but this exercise does not ask for it.

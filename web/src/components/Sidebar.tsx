@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { site } from "../data.ts";
-import { defaultScope, isRecommended, recommendedExercises, type ExerciseScope } from "../recommended.ts";
+import { recommendedExercises, type ExerciseScope } from "../recommended.ts";
 import { onLinkClick } from "../router.ts";
 import type { Status } from "../storage.ts";
 import { hasViz } from "../viz/registry.ts";
@@ -8,9 +8,12 @@ import { CheckIcon, CrossIcon, VisualisationIcon } from "./icons.tsx";
 
 interface Props {
   current?: string;
+  scope: ExerciseScope;
+  onScopeChange: (scope: ExerciseScope) => void;
   statuses: Record<string, Status | null>;
   open: boolean;
   modal: boolean;
+  searchFocusTick: number;
   onClose: () => void;
 }
 
@@ -19,9 +22,8 @@ interface Props {
 // apart by length as well as by fill.
 const LEVELS: Record<string, number> = { "warm-up": 1, easy: 2, medium: 3, hard: 4, extreme: 5 };
 
-export function Sidebar({ current, statuses, open, modal, onClose }: Props) {
+export function Sidebar({ current, scope, onScopeChange, statuses, open, modal, searchFocusTick, onClose }: Props) {
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<ExerciseScope>(() => defaultScope(current));
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const searching = query.trim() !== "";
@@ -47,10 +49,6 @@ export function Sidebar({ current, statuses, open, modal, onClose }: Props) {
   const passed = site.exercises.filter((e) => statuses[e.id] === "passed").length;
 
   useEffect(() => {
-    if (current !== undefined && !isRecommended(current)) setScope("all");
-  }, [current]);
-
-  useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -59,6 +57,15 @@ export function Sidebar({ current, statuses, open, modal, onClose }: Props) {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
+
+  useEffect(() => {
+    if (searchFocusTick === 0) return;
+    const frame = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [searchFocusTick]);
 
   useEffect(() => {
     const active = listRef.current?.querySelector<HTMLElement>('a[aria-current="page"]');
@@ -78,6 +85,7 @@ export function Sidebar({ current, statuses, open, modal, onClose }: Props) {
           ref={inputRef}
           type="search"
           placeholder="Filter by title, topic, difficulty"
+          title="Filter exercises (press /)"
           aria-label="Filter exercises"
           aria-controls="exercise-list"
           aria-describedby="exercise-results"
@@ -87,11 +95,11 @@ export function Sidebar({ current, statuses, open, modal, onClose }: Props) {
         <fieldset className="sidebar-filter">
           <legend className="sr-only">Exercise list</legend>
           <label>
-            <input type="radio" name="exercise-scope" checked={scope === "recommended"} onChange={() => setScope("recommended")} />
+            <input type="radio" name="exercise-scope" checked={scope === "recommended"} onChange={() => onScopeChange("recommended")} />
             <span>Recommended</span>
           </label>
           <label>
-            <input type="radio" name="exercise-scope" checked={scope === "all"} onChange={() => setScope("all")} />
+            <input type="radio" name="exercise-scope" checked={scope === "all"} onChange={() => onScopeChange("all")} />
             <span>All exercises</span>
           </label>
         </fieldset>

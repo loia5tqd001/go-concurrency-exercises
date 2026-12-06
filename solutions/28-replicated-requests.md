@@ -1,4 +1,4 @@
-# Replicated Requests: Racing Calls to Reduce Tail Latency - Suggested Solutions
+# Replicated Requests: Racing Redundant Calls for Lower Tail Latency — Suggested Solutions
 
 > **Spoiler warning.** This file has full solutions for `28-replicated-requests/`. Try the exercise first. Come back if you are stuck or want to compare approaches.
 
@@ -6,7 +6,7 @@
 
 The starting `FetchFastest` sends one request to several `Replica` handlers at once. It should return the first answer. This prevents one slow replica from delaying the caller:
 
-```go {17}
+```go {13}
 type Replica func(done <-chan struct{}) (string, error)
 
 func FetchFastest(done <-chan struct{}, replicas ...Replica) (string, error) {
@@ -18,11 +18,7 @@ func FetchFastest(done <-chan struct{}, replicas ...Replica) (string, error) {
 
 	for _, replica := range replicas {
 		go func(r Replica) {
-			// BUG: every replica is handed a nil done, so none of
-			// them can ever learn that FetchFastest already picked a
-			// winner (or that the caller cancelled). A losing replica
-			// just keeps running for its full artificial latency
-			// instead of stopping as soon as it lost the race.
+			// BUG: nil done means this replica cannot cancel.
 			value, err := r(nil)
 			results <- replicaResult{value: value, err: err}
 		}(replica)
@@ -47,19 +43,19 @@ Each replica goroutine calls `r(nil)`. It gets a `nil` done channel, not the cal
 
 After `FetchFastest` returns a winner, each loser keeps working. No receiver remains for its result. This is a goroutine leak on every call. It clears only when the mock's timer fires.
 
-Verified: the naive `main.go` fails two tests. Every replica runs to completion because it received a `nil` done channel. This happens whether a replica wins or the caller's `done` closes first:
+Running `go test -race` against the naive `main.go` fails two tests. Every replica runs to completion because it received a `nil` done channel. This happens whether a replica wins or the caller's `done` closes first:
 
 ```
 === RUN   TestFetchFastestReturnsFastestValue
-    check_test.go:93: replica "slow1" never observed its done channel being closed - it is going to keep running all the way to its full artificial latency instead of stopping as soon as it lost the race
-    check_test.go:93: replica "slow2" never observed its done channel being closed - it is going to keep running all the way to its full artificial latency instead of stopping as soon as it lost the race
-    check_test.go:93: replica "slow3" never observed its done channel being closed - it is going to keep running all the way to its full artificial latency instead of stopping as soon as it lost the race
+    check_test.go:76: replica "slow1" never observed its done channel being closed - it is going to keep running all the way to its full artificial latency instead of stopping as soon as it lost the race
+    check_test.go:76: replica "slow2" never observed its done channel being closed - it is going to keep running all the way to its full artificial latency instead of stopping as soon as it lost the race
+    check_test.go:76: replica "slow3" never observed its done channel being closed - it is going to keep running all the way to its full artificial latency instead of stopping as soon as it lost the race
 --- FAIL: TestFetchFastestReturnsFastestValue (0.00s)
 === RUN   TestFetchFastestReturnsWinnerError
 --- PASS: TestFetchFastestReturnsWinnerError (0.00s)
 === RUN   TestFetchFastestClosedDoneCancelsEarly
-    check_test.go:177: replica "a" never observed its done channel being closed after the caller's done fired with no winner - it is going to keep running all the way to its full artificial latency instead of stopping as soon as the caller cancelled
-    check_test.go:177: replica "b" never observed its done channel being closed after the caller's done fired with no winner - it is going to keep running all the way to its full artificial latency instead of stopping as soon as the caller cancelled
+    check_test.go:145: replica "a" never observed its done channel being closed after the caller's done fired with no winner - it is going to keep running all the way to its full artificial latency instead of stopping as soon as the caller cancelled
+    check_test.go:145: replica "b" never observed its done channel being closed after the caller's done fired with no winner - it is going to keep running all the way to its full artificial latency instead of stopping as soon as the caller cancelled
 --- FAIL: TestFetchFastestClosedDoneCancelsEarly (0.00s)
 === RUN   TestFetchFastestNoReplicas
 --- PASS: TestFetchFastestNoReplicas (0.00s)
@@ -168,9 +164,7 @@ Design notes:
 - **Incorrect buffering fails hard under `synctest`.** An unbuffered `results` uses `make(chan replicaResult)`. That makes `TestFetchFastestReturnsFastestValue` panic with `deadlock: main bubble goroutine has exited but blocked goroutines remain`. The blocked goroutines sit at `results <- replicaResult{...}`. Their tag is `chan send (durable)`.
 - **Replicas only need the stop signal.** `stop` has no payload and no reason. One `case <-done:` arm is enough.
 
-**Verified:** `go build ./...` and `go vet ./...` are clean. `go test -race -count=5 ./...` and `go test -race -count=15 ./...` pass all five tests every time. The real `28-replicated-requests/main.go` stayed unchanged.
-
-The runs include the two `synctest` cancellation tests. They also include `TestFetchFastestReturnsWinnerError` and the 20-goroutine `TestFetchFastestConcurrentSafety`.
+All five tests pass under `go test -race`, including the `synctest` cancellation tests, `TestFetchFastestReturnsWinnerError`, and `TestFetchFastestConcurrentSafety`.
 
 ## Approach 2: `context.WithCancel` with a bridge goroutine (alternative)
 
@@ -265,10 +259,8 @@ Design notes and differences from Approach 1:
 
 - **`ctx.Done()` already has type `<-chan struct{}`.** That is the type `Replica` expects. Replicas need no change.
 - **`Context` can carry deadlines and request values.**
-  `context.WithTimeout` adds a deadline. This prose also calls it
-  `WithTimeout`. `WithValue` adds a request value. It can connect to
-  `req.WithContext`. This version uses only `context.WithCancel`.
-- **This version needs a bridge goroutine.** The caller provides a `done chan struct{}`. `context.Context` cannot cancel when that channel closes. The bridge waits on `case <-ctx.Done()`. Use `select { case <-done: cancel() case <-ctx.Done(): }`.
+  `context.WithTimeout` adds a deadline, and `WithValue` adds request values for `req.WithContext`. This version uses only `context.WithCancel`.
+- **This version needs a bridge goroutine.** The caller provides `done`. Since `context.Context` cannot cancel on a channel directly, use `select { case <-done: cancel(); case <-ctx.Done(): }`.
 - **The bridge must exit on both return paths.** A replica win runs `defer cancel()`. That makes `ctx.Done()` fire. If the caller's `done` closes first, the bridge calls `cancel()`. Calling `cancel` more than once is safe.
 - **The `ctx` value is local to one call.** Cancel it with `defer`.
 - **You need no `if` or `else` for cleanup.** One deferred call covers both return paths.
@@ -276,7 +268,7 @@ Design notes and differences from Approach 1:
 
 A per-replica `done` channel also works. Use a `[]chan struct{}` sized to `len(replicas)` and close each one in a loop. It behaves like one shared `stop`, but needs more state and code. One shared channel already tells every replica to stop.
 
-**Verified:** `go build ./...` and `go vet ./...` are clean. `go test -race -count=10 ./...` passes all five tests every time. The runs include the cancellation, winner-error, and 20-goroutine tests.
+All five tests pass under `go test -race`, covering cancellation, error propagation, and 20-goroutine concurrency.
 
 ## Key takeaways
 

@@ -55,10 +55,15 @@ export class ConsoleModel {
     this.note(`$ ${text}`, "cmd");
   }
 
-  note(text: string, kind: LineKind = "info", action?: ConsoleAction): void {
+  note(text: string, kind: LineKind = "info", action?: ConsoleAction | readonly ConsoleAction[]): void {
     this.endPartial();
     const node = this.render(document.createElement("div"), text, kind);
-    if (action) node.append(" ", this.actionLink(action.label, action.run));
+    if (action) {
+      const actions: readonly ConsoleAction[] = Array.isArray(action) ? action : [action as ConsoleAction];
+      for (const [i, item] of actions.entries()) {
+        node.append(i === 0 ? "  " : " · ", this.actionLink(item.label, item.run));
+      }
+    }
     this.append(node);
   }
 

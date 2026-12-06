@@ -272,7 +272,7 @@ export default defineViz({
   schema: 3,
   exercise: "27-heartbeats",
   // One README fence draws both states, so both Problem tiers pin that fence.
-  diagrams: { today: "fnv1a:b9c3ebfe", goal: "fnv1a:b9c3ebfe" },
+  diagrams: { today: "fnv1a:ab6ab844", goal: "fnv1a:ab6ab844" },
   constants: K,
   anchors: [
     {
@@ -380,9 +380,9 @@ export default defineViz({
         code: {
           file: "solution",
           text: `
-@worker \t\tcase hb <- struct{}{}: // one pulse, ever, right at startup
+@worker \t\tcase hb <- struct{}{}:
 …
-@worker \t\tcheckIn := func() bool { return true } // BUG: never actually sends a heartbeat
+@worker \t\tcheckIn := func() bool { return true }
 …
 @worker \t\t\tif !SimulateUnit(done, i, pulseInterval, checkIn) {
 …

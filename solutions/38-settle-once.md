@@ -1,10 +1,10 @@
-# Settle Once: Compare and Swap a Timeout and a Completion — Suggested Solution
+# Settle Once: CompareAndSwap Between a Timeout and a Completion — Suggested Solutions
 
 > **Spoiler warning.** Try the exercise first. Come back if you are stuck.
 
 ## The problem
 
-`Complete` and `Timeout` both check `notify` with a plain `bool`:
+`Complete` and `Timeout` both guard `notify` with a plain `bool`:
 
 ```go {2,5,11,14}
 func (r *Responder) Complete(result string) bool {
@@ -27,43 +27,33 @@ func (r *Responder) Timeout() bool {
 ```
 
 ```
-goroutine A (work finishes):  reads settled (false) ──▶ notify("completed") ──▶ settled = true
-goroutine B (deadline fires): reads settled (false) ──▶ notify("timed out")  ──▶ settled = true
-                                 ↑ both read settled before either wrote it - notify fires TWICE
+goroutine A (Complete): settled? false ─▶ settled = true ─▶ notify
+goroutine B (Timeout):  settled? false ─▶ settled = true ─▶ notify
+                         ▲ both read false: notify fires TWICE
 ```
 
-**Verified**: `TestSettleRaceExactlyOneWinner` fails within the first
-few dozen rounds. It runs 200 simultaneous `Complete` and `Timeout`
-calls against one `Responder` for 500 rounds.
+`TestSettleRaceExactlyOneWinner` fails within the first few dozen rounds
+because it starts 200 concurrent callers per `Responder`:
 
 ```
 === RUN   TestSettleRaceExactlyOneWinner
-    check_test.go:116: round 21: notify fired 2 time(s) out of 200 concurrent Complete/Timeout calls, want exactly 1 - a Responder must never settle more than once
+    check_test.go:99: round 21: notify fired 2 time(s) out of 200 concurrent Complete/Timeout calls, want exactly 1
 --- FAIL: TestSettleRaceExactlyOneWinner (0.00s)
 ```
 
-`go test --race` does not need the timing to line up. It reports the
-unsynchronized read and write on `r.settled`. It does this on the first
-concurrent `Complete` and `Timeout` pair. It does not matter whether
-`notify` visibly fires twice in that run.
+With `-race`, Go reports the unsynchronized read and write on `r.settled`
+on the very first concurrent `Complete`/`Timeout` pair.
 
-The bug is rarer than it looks. Each request has only two real
-contenders: one `Complete` and one `Timeout`. A plain `go run` of
-`main.go`'s demo will usually print a clean `0/30`. The unsynchronized
-window is only nanoseconds wide. The test uses 200 simultaneous callers
-per round for this reason. The bug is the same. The test opens it
-statistically so it can fail without `-race`.
-
-## The fix: a single CompareAndSwap, no retry loop needed
+## The fix: `atomic.Bool` `CompareAndSwap`, no retry loop needed
 
 ```go {7,15}
 type Responder struct {
 	notify  func(outcome string)
-	settled int32
+	settled atomic.Bool
 }
 
 func (r *Responder) Complete(result string) bool {
-	if !atomic.CompareAndSwapInt32(&r.settled, 0, 1) {
+	if !r.settled.CompareAndSwap(false, true) {
 		return false
 	}
 	r.notify("completed: " + result)
@@ -71,7 +61,7 @@ func (r *Responder) Complete(result string) bool {
 }
 
 func (r *Responder) Timeout() bool {
-	if !atomic.CompareAndSwapInt32(&r.settled, 0, 1) {
+	if !r.settled.CompareAndSwap(false, true) {
 		return false
 	}
 	r.notify("timed out")
@@ -79,29 +69,27 @@ func (r *Responder) Timeout() bool {
 }
 ```
 
-`settled` becomes an `int32` used as a two-state flag. `0` means
-pending. `1` means settled. `CompareAndSwapInt32(&r.settled, 0, 1)`
-checks whether the value is still `0` and installs `1` only if it is.
-The check and write happen in one step. No second caller can slip
-through between them. The first of `Complete` or `Timeout` wins the
-swap and calls `notify`. The other sees `1`, fails the swap, and
-returns `false` at once. There is no lock, no wait for the winner, and
-no retry loop. The state only moves one way.
+`settled` is an `atomic.Bool` starting at `false` (pending).
+`r.settled.CompareAndSwap(false, true)` checks whether it is `false` and
+writes `true` in one atomic step. No second caller can slip in between.
 
-Unlike the old flash-sale version, this has no retry. A CAS retry loop
-is for computing a new value from one that might change. Examples are a
-decrement, a running maximum, or a version bump. Here the new value is
-always `1`. A failed swap means another caller already won. There is
-nothing to retry.
+Whichever of `Complete` or `Timeout` wins invokes `notify`. The loser
+sees `CompareAndSwap` return `false` and returns at once. It never waits
+behind the winner's `notify` call (unlike `sync.Once`, which blocks on a
+mutex).
 
-`sync.Once` would be the wrong tool. It does run the winner once. But
-the losing `Once.Do` path waits on an internal mutex until the winner's
-function returns. A timeout path must return at once. Waiting on the
-winner's `notify` call is the opposite of that.
+Because the state moves once (`false` → `true`), no CAS retry loop is
+needed. Unlike counters or running maximums, a lost swap always means
+another caller already won. (On Go 1.18 and older, `atomic.CompareAndSwapInt32`
+on `int32` does the same job.)
 
-## Test your solution
+All four tests pass under `go test -race`.
 
-```
-go test
-go test --race
-```
+## Key takeaways
+
+- Use `atomic.Bool.CompareAndSwap(false, true)` for a one-way transition
+  where losing callers must return immediately without blocking.
+- Unlike `sync.Once`, CAS lets losing callers fail fast instead of
+  waiting behind a slow `notify`.
+- Non-atomic check-then-set races can hide under `GOMAXPROCS=1` or tiny
+  demos; always test concurrency fixes with `go test -race`.

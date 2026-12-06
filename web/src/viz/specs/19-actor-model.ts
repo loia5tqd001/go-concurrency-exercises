@@ -141,6 +141,7 @@ const fundsNodes = () => ({
     label: "actor",
     pos: [3, 2],
     spawned: true,
+    resident: true,
     program: actorFunds,
   }),
   balance: fact({ label: "balance", pos: [3, 0], value: FUNDS_INITIAL }),
@@ -211,7 +212,7 @@ const CLOSE_TEST = `
 export default defineViz({
   schema: 3,
   exercise: "19-actor-model",
-  diagrams: { today: "fnv1a:5281e0c0", goal: "fnv1a:5281e0c0" },
+  diagrams: { today: "fnv1a:1f1ec504", goal: "fnv1a:1f1ec504" },
   constants: K,
   scenes: [
     {
@@ -277,7 +278,7 @@ export default defineViz({
       summary: "Five withdrawals reach one actor. It handles them one at a time. Each reply goes to its caller's own channel.",
       model: {
         nodes: fundsNodes(),
-        insight: `Only the actor reads or writes the balance. It handles one request at a time. Three withdrawals take ${FUNDS_AMOUNT} each. The last two get ErrInsufficientFunds. The balance is ${FUNDS_INITIAL - FUNDS_AMOUNT * FUNDS_MAX_SUCCESSES}. This test never closes the account, so the actor stays blocked.`,
+        insight: `Only the actor reads or writes the balance. It handles one request at a time. Three withdrawals take ${FUNDS_AMOUNT} each. The last two get ErrInsufficientFunds. The balance is ${FUNDS_INITIAL - FUNDS_AMOUNT * FUNDS_MAX_SUCCESSES}. The actor stays parked for more requests.`,
         stops: [
           {
             when: { op: "set", node: "balance" },
@@ -293,7 +294,7 @@ export default defineViz({
           },
         ],
         tests: { funds: tests.funds },
-        expect: { outcome: "leak", tests: { funds: "pass" } },
+        expect: { outcome: "parked", tests: { funds: "pass" } },
       },
     },
     {
@@ -363,6 +364,7 @@ export default defineViz({
             label: "actor",
             pos: [3, 1],
             spawned: true,
+            resident: true,
             program: function* (): Gen {
               let balance = BASIC_INITIAL;
 
@@ -401,7 +403,7 @@ export default defineViz({
           }),
           balance: fact({ label: "balance", pos: [3, 0], value: BASIC_INITIAL }),
         },
-        insight: `All seven calls pass through one actor in order. Balance starts at 100. Deposit 50 raises it to 150. Withdraw 30 lowers it to 120. The 1000 withdrawal is rejected. Balance stays at 120. Each reply uses that call's channel. The actor is still blocked when the test returns.`,
+        insight: `All seven calls pass through one actor in order. Balance starts at 100. Deposit 50 raises it to 150. Withdraw 30 lowers it to 120. The 1000 withdrawal is rejected. Balance stays at 120. Each reply uses that call's channel.`,
         stops: [
           { when: { op: "send", g: "test", node: "requests" }, say: "A method sends its request. It then waits on its own reply channel." },
           { when: { op: "send", g: "actor", node: "reply" }, say: "The actor sends the result. It handles the next request only after this one." },
@@ -409,7 +411,7 @@ export default defineViz({
         ],
         tests: { basic: tests.basic },
         code: { file: "solution", text: `${SERIAL_TEST}\n…\n${SERIAL_WITHDRAW_TEST}\n…\n${ACTOR_LOOP}` },
-        expect: { outcome: "leak", tests: { basic: "pass" } },
+        expect: { outcome: "parked", tests: { basic: "pass" } },
       },
     },
     {
@@ -436,7 +438,7 @@ export default defineViz({
         ],
         tests: { funds: tests.funds },
         code: { file: "solution", text: `${WITHDRAW_TEST}\n…\n${ACTOR_LOOP}` },
-        expect: { outcome: "leak", tests: { funds: "pass" } },
+        expect: { outcome: "parked", tests: { funds: "pass" } },
       },
     },
     {

@@ -18,17 +18,13 @@ channel and every worker are busy, the send has nowhere to go.
 
 ```
 jobs: FULL, every worker: busy
-next Submit(job) ──▶ q.jobs <- job ──▶ blocks (not a deadlock - workers
-                       are still draining - but indistinguishable from
-                       one to the caller: no result, no error, no way
-                       to know whether to keep waiting)
+next Submit(job) ─▶ q.jobs <- job ─▶ blocks waiting for room
+                                     (no error, caller stalls)
 ```
-
-**Verified**:
 
 ```
 === RUN   TestSubmitFailsFastWhenQueueIsFull
-    check_test.go:98: Submit attempt 3 blocked for over 200ms instead of failing fast - looks like it's still a blocking send instead of select/default
+    check_test.go:85: Submit attempt 3 blocked for over 200ms
 --- FAIL: TestSubmitFailsFastWhenQueueIsFull (0.20s)
 ```
 
@@ -55,8 +51,7 @@ fix. The rest of `Queue` is the same worker-pool pattern as
 from one shared bounded channel. The exercise is about what `Submit`
 does when the queue is full. It does not ask you to rebuild the pool.
 
-**Verified**: `gofmt` and `vet` are clean. `go test -race -count=10`
-passed 10 of 10 runs without flakes.
+All three tests pass under `go test -race`.
 
 ## Why blocking is wrong here specifically
 
@@ -110,13 +105,11 @@ This is a real tradeoff, not a rename of the same idea.
 - **Channel capacity:** The channel-buffer version uses the buffer size
   as capacity. It is simple. The buffer does the queueing. No other
   state needs to stay in sync.
-- **Separate admission:** The counter version separates logical
-  admission from channel buffer size. This helps when admission covers
-  more than one channel or resource. It also lets you reject before
-  building a possibly expensive `Job` value. The cost is a second
-  piece of state, `inFlight`. Every admission path must eventually
-  decrement it exactly once. The channel version gets this from the
-  channel.
+- **Separate admission:** Checking a counter can guard several channels or
+  reject work before allocating a `Job`, though you must keep `inFlight` in
+  sync. `capacity == 0` also differs. The counter check rejects everything,
+  while `select`+`default` on an unbuffered channel accepts if a worker is
+  ready.
 
 For this exercise, use one queue and one resource. Nothing expensive is
 built before enqueue. `select`+`default` is simpler and more idiomatic.

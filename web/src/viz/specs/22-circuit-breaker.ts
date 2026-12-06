@@ -96,10 +96,10 @@ function lockScene(held: boolean) {
             }
           : function* () {
               yield lock("mu", { at: "cb.mu.Lock()" });
-              yield unlock("mu", { at: "return true" });
+              yield unlock("mu", { at: "return true, false" });
               yield work(delay, "Charge");
-              yield lock("mu", { at: "cb.afterCall(err)" });
-              yield unlock("mu", { at: "cb.afterCall(err)" });
+              yield lock("mu", { at: "cb.afterCall(err, trial)" });
+              yield unlock("mu", { at: "cb.afterCall(err, trial)" });
               yield done("wg");
             },
       }),
@@ -115,7 +115,7 @@ export default defineViz({
   exercise: "22-circuit-breaker",
   // The README draws the pass-through in one fence and the three states in
   // another, so Today and Goal mount on different doors.
-  diagrams: { today: "fnv1a:7f76530e", goal: "fnv1a:4b22c4a7" },
+  diagrams: { today: "fnv1a:7f76530e", goal: "fnv1a:3142abdb" },
   constants: K,
   anchors: [{ file: "check_test.go", text: "if elapsed >= delay*3/2 {" }],
   scenes: [
@@ -233,21 +233,22 @@ type CircuitBreaker struct {
           file: "solution",
           text: `
 @caller func (cb *CircuitBreaker) Execute(amountCents int) error {
-@caller \tif !cb.allow() {
+@caller \tallowed, trial := cb.allow()
+@caller \tif !allowed {
 @caller \t\treturn ErrCircuitOpen
 @caller \t}
 @caller
 @caller \terr := cb.gateway.Charge(amountCents)
-@caller \tcb.afterCall(err)
+@caller \tcb.afterCall(err, trial)
 @caller \treturn err
 @caller }
 …
-@caller func (cb *CircuitBreaker) allow() bool {
+@caller func (cb *CircuitBreaker) allow() (allowed, trial bool) {
 @caller \tcb.mu.Lock()
 @caller \tdefer cb.mu.Unlock()
 …
 @caller \tcase stateClosed:
-@caller \t\treturn true`,
+@caller \t\treturn true, false`,
         },
         expect: { outcome: "ok", t: delay, tests: { noserialize: "pass" } },
       },
@@ -289,13 +290,13 @@ type CircuitBreaker struct {
               yield lock("mu", { at: "cb.mu.Lock()" });
               vars.inFlight = 1;
               yield set("slot", "taken", { at: "cb.halfOpenInFlight = true" });
-              yield unlock("mu", { at: "return true" });
+              yield unlock("mu", { at: "return true, true" });
               yield work(delay, "Charge");
               // afterCall(): the trial succeeded; the breaker closes.
-              yield lock("mu", { at: "cb.afterCall(err)" });
+              yield lock("mu", { at: "cb.afterCall(err, trial)" });
               vars.inFlight = 0;
-              yield set("slot", "free", { at: "cb.afterCall(err)" });
-              yield unlock("mu", { at: "cb.afterCall(err)" });
+              yield set("slot", "free", { at: "cb.afterCall(err, trial)" });
+              yield unlock("mu", { at: "cb.afterCall(err, trial)" });
               yield close("trialDone");
             },
           }),
@@ -319,7 +320,7 @@ type CircuitBreaker struct {
               // The trial started a third of a delay earlier, so the slot
               // is always taken by now.
               if (vars.inFlight !== 1) throw new Error("the second call found the trial slot free");
-              yield unlock("mu", { at: "return false" });
+              yield unlock("mu", { at: "return false, false" });
               yield recv("trialDone");
               yield pass("trial");
             },
@@ -340,24 +341,25 @@ type CircuitBreaker struct {
           file: "solution",
           text: `
 @trial,test func (cb *CircuitBreaker) Execute(amountCents int) error {
-@trial,test \tif !cb.allow() {
+@trial,test \tallowed, trial := cb.allow()
+@trial,test \tif !allowed {
 @test \t\treturn ErrCircuitOpen
 @trial,test \t}
 @trial
 @trial \terr := cb.gateway.Charge(amountCents)
-@trial \tcb.afterCall(err)
+@trial \tcb.afterCall(err, trial)
 …
 @trial,test \tcb.mu.Lock()
 @trial,test \tdefer cb.mu.Unlock()
 …
 @trial \t\tcb.state = stateHalfOpen
 @trial \t\tcb.halfOpenInFlight = true
-@trial \t\treturn true
+@trial \t\treturn true, true
 @test
 @test \tcase stateHalfOpen:
 @test \t\tif cb.halfOpenInFlight {
 @test \t\t\t// Trial slot already taken; fail fast.
-@test \t\t\treturn false`,
+@test \t\t\treturn false, false`,
         },
         expect: { outcome: "ok", t: pastCooldown + delay, tests: { trial: "pass" } },
       },

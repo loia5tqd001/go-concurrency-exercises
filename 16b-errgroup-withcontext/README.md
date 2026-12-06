@@ -1,50 +1,40 @@
 # errgroup.WithContext: Cancel-on-First-Error
 
-This exercise follows [16](../16-errgroup-failfast). Its `Group`
-already has a working `Go` and `Wait`. `Go` starts tasks at the same
-time and tracks them with `sync.WaitGroup`. `Wait` captures the first
-error with `sync.Once`.
+This exercise follows [16](../16-errgroup-failfast). Its `Group` already
+runs tasks concurrently with `Go` and `Wait`, and keeps the first error
+with `sync.Once`.
 
-The new part is `WithContext`. It should work like
-`golang.org/x/sync/errgroup.WithContext`. It returns a `*Group` and a
-`context.Context`. The context is canceled when any task fails.
-Other tasks can check `ctx.Done()` and stop early. The context is also
-canceled when `Wait` returns, even if every task succeeds. This
-avoids leaving its resources open.
+Now add `WithContext`. It mirrors `golang.org/x/sync/errgroup.WithContext`:
+when any task fails, cancel the returned `Context` so siblings checking
+`ctx.Done()` stop early. Always cancel the context when `Wait` returns,
+even on full success, so resources are released.
 
-Today, `WithContext` returns `ctx` unchanged:
+Today in [main.go](./main.go), `WithContext` returns `ctx` unchanged:
 
 ```
-today:  WithContext(ctx) ──▶ ctx, unchanged
-        task 0 fails    ──▶ firstErr set ── nothing cancelled
-        task 1..4  ── select ctx.Done() ── never fires ──▶ each burns its full 1s
+today: WithContext(ctx) ─▶ ctx unchanged; failures never cancel it
 
-goal:   WithContext(ctx) ──▶ child, cancel := context.WithCancel(ctx)
-        task 0 fails    ──▶ firstErr set + cancel() ──┐
-        task 1..4  ── select ctx.Done() ◀─────────────┘
-                                       └──▶ return in ms, not 1s
-        Wait()          ──▶ cancel() unconditionally ──▶ Context released even on success
+goal:  WithContext ─▶ child, cancel := context.WithCancel(ctx)
+       first error ─▶ firstErr = err; cancel() ─▶ siblings stop
+       Wait() done ─▶ cancel() unconditionally
 ```
 
-Your task is to fix `WithContext` and connect it to the other
-methods:
+## Your task
 
-- `WithContext(ctx context.Context) (*Group, context.Context)` creates
-  a cancelable child `Context` with `context.WithCancel`. Return it
-  with a new `*Group`.
-- `Go(f func() error)` still starts `f` at the same time and captures
-  the first error. When it captures that error, it also cancels the
-  child context.
-- `Wait() error` still waits for every task and returns the first
-  error. Before it returns, it cancels the child context, even if
-  every task succeeded.
+Update `WithContext`, `Go`, and `Wait` in [main.go](./main.go) to pass all
+tests in [check_test.go](./check_test.go):
 
-Cancellation needs cooperation, just like real `errgroup`. It cannot
-force a goroutine to stop. A task that does not check `ctx.Done()`
-runs until it finishes. Fail-fast only works when each task checks the
-context and returns early.
+- `WithContext(ctx context.Context) (*Group, context.Context)` creates a
+  child context derived from `ctx` with `context.WithCancel(ctx)` (not
+  `context.Background()`) and stores `cancel` on `Group`.
+- When `Go` records the first error inside `errOnce.Do`, also invoke
+  `cancel()`.
+- Inside `Wait`, call `cancel()` unconditionally after `wg.Wait()` and
+  before returning, even when every task succeeds.
+- Guard `cancel` (e.g. `if g.cancel != nil`) if zero-value `var g Group`
+  may also be used directly.
 
-The signatures must be:
+Keep these signatures:
 
 ```go
 func WithContext(ctx context.Context) (*Group, context.Context)
@@ -54,9 +44,10 @@ func (g *Group) Wait() error
 
 ## Test your solution
 
-To complete this exercise, you must pass the tests:
-
 ```
 go test
-go test --race
+go test -race
 ```
+
+Run `go test -race` locally too to verify error capture and cancellation
+without races.
