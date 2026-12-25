@@ -270,7 +270,7 @@ function isRuntimeFunc(name: string): boolean {
     name === "" ||
     name.startsWith("runtime.") ||
     name.startsWith("runtime/") ||
-    name.startsWith("internal/runtime/") ||
+    name.startsWith("internal/") ||
     name.startsWith("syscall.") ||
     name.startsWith("syscall/")
   );

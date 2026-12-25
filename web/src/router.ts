@@ -2,17 +2,20 @@ import { useEffect, useState, type MouseEvent } from "react";
 import { exerciseById } from "./data.ts";
 
 export interface Route {
+  page: "home" | "about" | "exercise";
   id?: string;
   tab: "problem" | "solution";
 }
 
 export function parseRoute(pathname: string): Route {
   const [, id, tab] = pathname.split("/");
-  if (!id || !exerciseById.has(id)) return { tab: "problem" };
-  return { id, tab: tab === "solution" ? "solution" : "problem" };
+  if (id === "about") return { page: "about", tab: "problem" };
+  if (!id || !exerciseById.has(id)) return { page: "home", tab: "problem" };
+  return { page: "exercise", id, tab: tab === "solution" ? "solution" : "problem" };
 }
 
-export function routePath(r: Route): string {
+export function routePath(r: Pick<Route, "page" | "id" | "tab"> | { id?: string; tab: "problem" | "solution" }): string {
+  if ("page" in r && r.page === "about") return "/about";
   if (!r.id) return "/";
   return r.tab === "solution" ? `/${r.id}/solution` : `/${r.id}`;
 }

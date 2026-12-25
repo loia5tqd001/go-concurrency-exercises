@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AboutView } from "./components/AboutView.tsx";
 import { ExerciseView } from "./components/ExerciseView.tsx";
 import { Home } from "./components/Home.tsx";
 import { GitHubIcon, Logo, MenuIcon, MonitorIcon, MoonIcon, PanelIcon, SunIcon } from "./components/icons.tsx";
@@ -58,8 +59,12 @@ export function App() {
   }, [route.id, route.tab]);
 
   useEffect(() => {
-    document.title = summary ? `${summary.number}. ${summary.title} · Go Concurrency Exercises` : "Go Concurrency Exercises";
-  }, [summary]);
+    document.title = summary
+      ? `${summary.number}. ${summary.title} · Go Concurrency Exercises`
+      : route.page === "about"
+        ? "How it works · Go Concurrency Exercises"
+        : "Go Concurrency Exercises";
+  }, [summary, route.page]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -120,6 +125,14 @@ export function App() {
         <span className="spacer" />
         <div className="topbar-actions" inert={drawerOpen || undefined}>
           <ToolchainStatus state={toolchain} />
+          <a
+            className="btn ghost small topbar-link"
+            href="/about"
+            onClick={onLinkClick}
+            aria-current={route.page === "about" ? "page" : undefined}
+          >
+            How it works
+          </a>
           <button className="icon-btn" onClick={theme.cycle} title={`Theme: ${theme.pref} (click to change)`} aria-label={`Theme: ${theme.pref}`}>
             <ThemeIcon />
           </button>
@@ -159,8 +172,10 @@ export function App() {
               status={statuses[summary.id]}
               onStatus={(s) => setStatus(summary.id, s)}
             />
+          ) : route.page === "about" ? (
+            <AboutView />
           ) : (
-            <Home statuses={statuses} onBrowseAll={() => setScope("all")} />
+            <Home statuses={statuses} />
           )}
         </main>
       </div>

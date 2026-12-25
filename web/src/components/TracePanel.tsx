@@ -10,10 +10,10 @@ interface Props {
   onOpenLocation: (file: string, line: number) => void;
 }
 
-const ROW_H = 22;
+const ROW_H = 18;
 const LABEL_W = 148;
 const TIMELINE_W = 540;
-const AXIS_H = 20;
+const AXIS_H = 18;
 const MAX_ROWS = 48;
 
 function shortName(name: string): string {
@@ -102,7 +102,7 @@ export function TracePanel({ trace, files, onOpenLocation }: Props) {
               const label = `G${g.id} ${shortName(g.name)}`;
               return (
                 <g key={g.id} className="trace-row">
-                  <text x={6} y={y + 14} className={`trace-label${g.stillBlocked ? " is-bad" : ""}`}>
+                  <text x={6} y={y + 12.5} className={`trace-label${g.stillBlocked ? " is-bad" : ""}`}>
                     <title>{`G${g.id} ${g.name}`}</title>
                     {label}
                   </text>
@@ -117,9 +117,9 @@ export function TracePanel({ trace, files, onOpenLocation }: Props) {
                       <rect
                         key={i}
                         x={x0}
-                        y={y + 4}
+                        y={y + 3}
                         width={x1 - x0}
-                        height={ROW_H - 9}
+                        height={ROW_H - 7}
                         rx={2}
                         className={`trace-bar ${cls}${active ? " is-active" : ""}`}
                         onClick={() => setSelected({ g, span: sp })}
