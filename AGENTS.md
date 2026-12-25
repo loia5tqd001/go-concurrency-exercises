@@ -25,6 +25,7 @@ exists. So:
 | `make lint` | Static rules below | After any edit (the stop guard runs it too) |
 | `make gen` | Rewrites the README sections derived from the overview table | After you edit the overview table |
 | `make verify EX=36` | Your scaffold builds and fails its tests 10 times in 10, fast | After you change a scaffold or a test |
+| `make solutions` | Every marked reference solution in `solutions/*.md` passes `go test -race` against `HEAD` | After you edit a solution doc or test |
 | `make try EX=36 MAIN=/tmp/ref.go` | A candidate solution passes 20 runs with `-race`, in a temp copy | To prove the tests accept a correct solution |
 | `make check` | Everything the commit gate checks | Before you commit |
 | `cd web && npm run smoke` | Every scaffold builds and fails in the browser runner | After you change `web/` or a test |

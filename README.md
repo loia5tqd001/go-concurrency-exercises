@@ -1,10 +1,33 @@
 # Go Concurrency Exercises
 
-## How to take this challenge
+[![CI](https://github.com/loia5tqd001/go-concurrency-exercises/actions/workflows/check.yml/badge.svg)](https://github.com/loia5tqd001/go-concurrency-exercises/actions/workflows/check.yml)
+[![Live site](https://img.shields.io/badge/Try%20Live-go--ce.vercel.app-007d9c)](https://go-ce.vercel.app/)
+[![Go 1.25.6](https://img.shields.io/badge/Go-1.25.6-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Exercises](https://img.shields.io/badge/Exercises-43-1a7f37)](#overview)
+[![Visualised](https://img.shields.io/badge/Visualised-43%2F43-0969da)](https://go-ce.vercel.app/about)
 
-1. _Only edit `main.go`_ to solve the problem. Do not change other files.
-2. Run `go test -race` in the exercise folder to check your answer.
-3. Want help or a comparison? [`solutions/`](solutions/) has a worked answer for every exercise. These contain spoilers.
+**43 hands-on Go concurrency problems that compile, test, benchmark, trace, and animate in your browser.**
+No clone. No install. No backend server.
+
+**[Launch the live interactive site → go-ce.vercel.app](https://go-ce.vercel.app/)** · [How it works](docs/architecture.md) · [Browser runner](web/README.md)
+
+![Go Concurrency Exercises running in the browser](docs/demo.gif)
+
+## What makes this project different
+
+- **Real Go 1.25 compiler in WebAssembly:** `cmd/compile`, `cmd/link`, and `gofmt` run in Web Workers. An async `MemFS` and watchdog handle deadlocks.
+- **43/43 animated visualisations:** A virtual-clock scheduler runs every scene under 12 seeds. Code excerpts stay verbatim.
+- **Live `runtime/trace` timeline:** Capture real Go 1.25 traces in the browser. A pure-TS parser draws clickable swimlanes.
+- **Benchmarks & sharing:** Run `-benchmem` benchmarks on 6 patterns. Share code with `#code=` URL links.
+- **Zero-drift CI:** Actions prove 43 scaffolds fail fast and 43 [`solutions/`](solutions/) pass `go test -race`.
+
+Read the full deep dive in [`docs/architecture.md`](docs/architecture.md).
+
+## Run locally
+
+1. Clone this repository and open any exercise folder.
+2. Only edit `main.go`. Do not change other files.
+3. Run `go test -race` to check your answer. Check [`solutions/`](solutions/) for worked answers (spoilers).
 
 <!-- WEB:HOME-START -->
 ## Overview

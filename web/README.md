@@ -19,8 +19,10 @@ _testmain.go (generated at build time) ─compile.wasm─▶ _testmain.a ──l
 | Compiler, linker, stdlib archives, and gofmt, built as WebAssembly | `tools/goassets/main.go` |
 | In-memory filesystem behind Go's `syscall/fs_js.go` | `src/runner/memfs.ts` |
 | The compile and link pipeline, and running a binary | `src/runner/toolchain.ts`, `src/runner/go.ts` |
+| Pure-TS Go 1.25 `tracev2` parser and SVG goroutine timeline | `src/runner/traceParser.ts`, `src/components/TracePanel.tsx` |
+| Zero-backend `#code=` share link encoder/decoder | `src/share.ts` |
 | Toolchain worker (builds) and runner worker (one per run, so Stop always works) | `src/runner/*.worker.ts` |
-| UI: React + Monaco | `src/components/` |
+| UI: React + Monaco (home demo, pattern matrix, explorer, `/about`) | `src/components/` |
 | The star count beside the repository link, one API call a day per visitor | `src/stars.ts` |
 
 ## Banding the lines that matter
