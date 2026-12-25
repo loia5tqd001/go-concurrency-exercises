@@ -3,7 +3,7 @@ import type * as Monaco from "monaco-editor/editor";
 import { ConsoleModel, type ConsoleAction } from "../console.ts";
 import { modKey, packageDir, site, type Exercise, type ExerciseSummary } from "../data.ts";
 import { leadingHeader } from "../goFolding.ts";
-import { highlightGoHTML } from "../goHighlight.ts";
+import { highlightGoLines } from "../goHighlight.ts";
 import { getLoadedMonaco, loadMonaco, monoFont, type Monaco as MonacoModule } from "../monacoLoader.ts";
 import { neighbours, type ExerciseScope } from "../recommended.ts";
 import { goClient, runBinary, useToolchain, type RunHandle } from "../runner/client.ts";
@@ -518,6 +518,14 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
       tabSize: 4,
       insertSpaces: false,
       detectIndentation: false,
+      glyphMargin: false,
+      lineNumbersMinChars: 5,
+      lineDecorationsWidth: 10,
+      folding: true,
+      showFoldingControls: "mouseover",
+      bracketPairColorization: { enabled: false },
+      guides: { indentation: false },
+      renderLineHighlightOnlyWhenFocus: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
       padding: { top: 10, bottom: 10 },
@@ -562,6 +570,10 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
     }
 
     if (lastDiagnosticsRef.current) applyDiagnostics(lastDiagnosticsRef.current);
+    // Tokenize the initial viewport synchronously (including when restoreViewState
+    // was skipped) and paint before unmounting EditorPreview to avoid blank flashes.
+    editor.handleInitialized?.();
+    editor.render(true);
     setMonacoReady(true);
 
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -724,7 +736,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
           <button
             className="btn ghost"
             onClick={format}
-            disabled={!monacoReady || !!busy || toolchain.phase === "error"}
+            disabled={!!busy || toolchain.phase === "error"}
             aria-label="Format main.go"
             title={`Format main.go with gofmt (${modKey}+S)`}
           >
@@ -909,29 +921,74 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   );
 }
 
+const digitWidthCache = new Map<number, number>();
+
+// Mirrors Monaco's DomCharWidthReader (offsetWidth / 256 per digit) so the
+// preview gutter matches Monaco across OS fonts, smoothing, and browser zoom.
+function measureMaxDigitWidth(): number {
+  if (typeof document === "undefined") return 7.8;
+  const dpr = window.devicePixelRatio || 1;
+  const cached = digitWidthCache.get(dpr);
+  if (cached !== undefined) return cached;
+  const container = document.createElement("div");
+  container.style.cssText =
+    `position:fixed;top:-50000px;left:0;visibility:hidden;pointer-events:none;` +
+    `font-family:${monoFont};font-size:13px;line-height:20px;font-feature-settings:"liga" off,"calt" off;white-space:pre;`;
+  const spans: HTMLSpanElement[] = [];
+  for (let d = 0; d <= 9; d++) {
+    const row = document.createElement("div");
+    const span = document.createElement("span");
+    span.textContent = String(d).repeat(256);
+    row.appendChild(span);
+    container.appendChild(row);
+    spans.push(span);
+  }
+  document.body.appendChild(container);
+  let max = 0;
+  for (const span of spans) {
+    max = Math.max(max, span.offsetWidth / 256);
+  }
+  container.remove();
+  const result = max > 2 ? max : 7.8;
+  digitWidthCache.set(dpr, result);
+  return result;
+}
+
 function EditorPreview({ content, foldHeader }: { content: string; foldHeader: boolean }) {
-  const rows = useMemo(() => {
-    const lines = content.split(/\r?\n/);
+  const preRef = useRef<HTMLPreElement>(null);
+  const { rows, lineCount } = useMemo(() => {
+    const lines = highlightGoLines(content, { monaco: true });
     const header = foldHeader ? leadingHeader(content) : null;
     const out: { num: number; html: string; folded: boolean }[] = [];
     for (let i = 0; i < lines.length && out.length < 60; i++) {
       const num = i + 1;
       if (header !== null && num > header.start && num <= header.end) continue;
       const isFolded = header !== null && num === header.start;
-      out.push({ num, html: highlightGoHTML(lines[i]!), folded: isFolded });
+      out.push({ num, html: lines[i]!, folded: isFolded });
     }
-    return out;
+    return { rows: out, lineCount: lines.length };
   }, [content, foldHeader]);
 
+  useLayoutEffect(() => {
+    const lnWidth = Math.round(Math.max(String(lineCount).length, 5) * measureMaxDigitWidth());
+    preRef.current?.style.setProperty("--ep-ln-w", `${lnWidth}px`);
+  }, [lineCount]);
+
   return (
-    <pre className="editor-preview" aria-hidden="true">
-      {rows.map((row) => (
-        <div key={row.num} className={`ep-line${row.folded ? " is-folded" : ""}`}>
+    <pre className="editor-preview" ref={preRef} aria-hidden="true">
+      {rows.map((row, idx) => (
+        <div key={row.num} className={`ep-line${idx === 0 ? " is-active" : ""}${row.folded ? " is-folded" : ""}`}>
           <span className="ep-num">{row.num}</span>
-          <span className="ep-fold">{row.folded ? "›" : ""}</span>
+          <span className="ep-fold">
+            {row.folded && (
+              <svg className="ep-fold-icon" width="18.2" height="18.2" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <path fillRule="evenodd" clipRule="evenodd" d="M10.072 8.024L5.715 3.667l.618-.62L11 7.716v.618L6.333 13l-.618-.619 4.357-4.357z" />
+              </svg>
+            )}
+          </span>
           <span className="ep-code">
             <span dangerouslySetInnerHTML={{ __html: row.html || " " }} />
-            {row.folded && <span className="ep-ellipsis"> …</span>}
+            {row.folded && <span className="ep-ellipsis">{"\u22EF"}</span>}
           </span>
         </div>
       ))}

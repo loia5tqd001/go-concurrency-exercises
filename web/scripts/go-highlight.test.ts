@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { highlightGoHTML } from "../src/goHighlight.ts";
+import { highlightGoHTML, highlightGoLines } from "../src/goHighlight.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const ENTITIES: Record<string, string> = {
@@ -82,4 +82,38 @@ test("highlightGoHTML preserves every Go fence in repo Markdown verbatim", () =>
     }
   }
   assert.ok(count > 100, `expected >100 Go fences, checked ${count}`);
+});
+
+test("highlightGoHTML monaco mode matches Monaco Monarch Go rules", () => {
+  const src = "func f(err error, x any, nums ...int) string { n := make([]int, len(nums)); return nil }";
+  const html = highlightGoHTML(src, { monaco: true });
+  assert.equal(plainText(html), src);
+  assert.match(html, /<span class="tok-kw">func<\/span>/);
+  assert.match(html, /<span class="tok-kw">int<\/span>/);
+  assert.match(html, /\.\.\.<span class="tok-kw">int<\/span>/);
+  assert.match(html, /<span class="tok-kw">string<\/span>/);
+  assert.match(html, /<span class="tok-kw">nil<\/span>/);
+  assert.doesNotMatch(html, /<span class="tok-(?:type|fn)">/);
+  assert.match(html, /err error,/);
+  assert.match(html, /x any,/);
+  assert.match(html, /make\(/);
+  assert.match(html, /len\(/);
+});
+
+test("highlightGoLines balances spans across multi-line comments and raw strings", () => {
+  const src = "/* line1\nline2 */\nconst s = `raw1\nraw2`\npackage main\r\n";
+  const lines = highlightGoLines(src, { monaco: true });
+  assert.equal(lines.length, 6);
+  assert.equal(lines[0], '<span class="tok-com">/* line1</span>');
+  assert.equal(lines[1], '<span class="tok-com">line2 */</span>');
+  assert.equal(lines[2], '<span class="tok-kw">const</span> s = <span class="tok-str">`raw1</span>');
+  assert.equal(lines[3], '<span class="tok-str">raw2`</span>');
+  assert.equal(lines[4], '<span class="tok-kw">package</span> main');
+  assert.equal(lines[5], "");
+  for (const line of lines) {
+    const opens = (line.match(/<span\b/g) ?? []).length;
+    const closes = (line.match(/<\/span>/g) ?? []).length;
+    assert.equal(opens, closes, `unbalanced spans in ${line}`);
+  }
+  assert.equal(lines.map(plainText).join("\n"), src.replace(/\r\n?/g, "\n"));
 });

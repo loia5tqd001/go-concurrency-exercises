@@ -264,6 +264,229 @@ function compareNarrow(route: string, [loading, loaded]: Frame[]): string[] {
   ];
 }
 
+async function checkEditorSwapAndCLS(route: string, width: number, preferredPort: number): Promise<string[]> {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "exercise-swap-chrome-"));
+  const debugPort = preferredPort + 400;
+  const preview = spawn(
+    path.join(web, "node_modules/.bin/vite"),
+    ["preview", "--port", String(preferredPort), "--strictPort", "--host", "127.0.0.1"],
+    { cwd: web, stdio: "ignore" },
+  );
+  const chromeArgs = [
+    "--headless=new",
+    `--remote-debugging-port=${debugPort}`,
+    `--user-data-dir=${profile}`,
+    `--window-size=${width},800`,
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--hide-scrollbars",
+    "--no-first-run",
+    "--no-default-browser-check",
+  ];
+  if (process.getuid?.() === 0) chromeArgs.push("--no-sandbox");
+  const chrome = spawn(chromeBinary(), [...chromeArgs, "about:blank"], { stdio: "ignore" });
+
+  let socket: WebSocket | undefined;
+  try {
+    let targets: { type: string; webSocketDebuggerUrl: string }[] | undefined;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${debugPort}/json`);
+        targets = (await response.json()) as { type: string; webSocketDebuggerUrl: string }[];
+        if (targets.some((target) => target.type === "page")) break;
+      } catch {
+        // Chrome is still starting.
+      }
+      await sleep(200);
+    }
+    const page = targets?.find((target) => target.type === "page");
+    if (!page) throw new Error("layout-check: Chrome page target did not start");
+
+    socket = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise<void>((resolve, reject) => {
+      socket!.onopen = () => resolve();
+      socket!.onerror = () => reject(new Error("layout-check: Chrome socket failed"));
+    });
+
+    let requestId = 0;
+    const pending = new Map<number, (value: unknown) => void>();
+    const heldData: string[] = [];
+    const heldMonaco: string[] = [];
+    const send = (method: string, params: object = {}) =>
+      new Promise<{ result: { result: { value: unknown } } }>((resolve) => {
+        const id = ++requestId;
+        pending.set(id, resolve as (value: unknown) => void);
+        socket!.send(JSON.stringify({ id, method, params }));
+      });
+    const evaluate = async (expression: string): Promise<unknown> => {
+      const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+      return result.result.result.value;
+    };
+    const starsBody = Buffer.from(JSON.stringify({ stargazers_count: 0 })).toString("base64");
+    socket.onmessage = (event) => {
+      const message = JSON.parse(String(event.data)) as {
+        id?: number;
+        method?: string;
+        params?: { requestId?: string; request?: { url?: string } };
+      };
+      if (message.id !== undefined) {
+        pending.get(message.id)?.(message);
+        pending.delete(message.id);
+      }
+      if (message.method === "Fetch.requestPaused" && message.params?.requestId) {
+        const id = message.params.requestId;
+        const url = message.params.request?.url ?? "";
+        if (url.startsWith("https://api.github.com/repos/")) {
+          void send("Fetch.fulfillRequest", {
+            requestId: id,
+            responseCode: 200,
+            responseHeaders: [
+              { name: "Content-Type", value: "application/json" },
+              { name: "Access-Control-Allow-Origin", value: "*" },
+            ],
+            body: starsBody,
+          });
+        } else if (url.includes("/data/") && url.endsWith(".json")) {
+          heldData.push(id);
+        } else if (url.includes("/assets/monaco-") && url.endsWith(".js")) {
+          heldMonaco.push(id);
+        } else {
+          void send("Fetch.continueRequest", { requestId: id });
+        }
+      }
+    };
+
+    await send("Page.enable");
+    await send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `window.__cls = [];
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (!entry.hadRecentInput) {
+              window.__cls.push({
+                value: entry.value,
+                sources: (entry.sources || []).map((s) => s.node ? (s.node.tagName + "." + (s.node.className?.toString?.() || "")) : "null"),
+              });
+            }
+          }
+        }).observe({ type: "layout-shift", buffered: true });`,
+    });
+    await send("Fetch.enable", {
+      patterns: [
+        { urlPattern: "*/data/*.json", requestStage: "Request" },
+        { urlPattern: "*/assets/monaco-*.js", requestStage: "Request" },
+        { urlPattern: "https://api.github.com/repos/*", requestStage: "Request" },
+      ],
+    });
+
+    interface RowCoord {
+      lnRight: number;
+      codeLeft: number;
+      top: number;
+    }
+    interface SwapSnap {
+      line1: RowCoord | null;
+      pkg: RowCoord | null;
+    }
+
+    const previewExpr = `JSON.stringify((() => {
+      const host = document.querySelector(".editor-host");
+      const preview = document.querySelector(".editor-preview");
+      if (!host || !preview) return { line1: null, pkg: null };
+      const hr = host.getBoundingClientRect();
+      const rows = [...preview.querySelectorAll(".ep-line")];
+      const read = (row) => {
+        if (!row) return null;
+        const nr = row.querySelector(".ep-num").getBoundingClientRect();
+        const cr = row.querySelector(".ep-code").getBoundingClientRect();
+        return { lnRight: nr.right - hr.left, codeLeft: cr.left - hr.left, top: cr.top - hr.top };
+      };
+      return {
+        line1: read(rows.find((r) => r.querySelector(".ep-num")?.textContent?.trim() === "1")),
+        pkg: read(rows.find((r) => r.querySelector(".ep-code")?.textContent?.includes("package main"))),
+      };
+    })())`;
+
+    const monacoExpr = `JSON.stringify((() => {
+      const host = document.querySelector(".editor-host");
+      const m = document.querySelector(".monaco-editor");
+      if (!host || !m) return { line1: null, pkg: null };
+      const hr = host.getBoundingClientRect();
+      const lns = [...m.querySelectorAll(".margin-view-overlays .line-numbers")];
+      const vls = [...m.querySelectorAll(".view-lines .view-line")];
+      const norm = (el) => (el.textContent || "").replace(/\\u00a0/g, " ");
+      const readPair = (ln, vl) => {
+        if (!ln || !vl) return null;
+        const nr = ln.getBoundingClientRect();
+        const cr = vl.getBoundingClientRect();
+        return { lnRight: nr.right - hr.left, codeLeft: cr.left - hr.left, top: cr.top - hr.top };
+      };
+      const ln1 = lns.find((el) => el.textContent?.trim() === "1");
+      const vl1 = ln1 ? vls.find((el) => Math.abs(el.getBoundingClientRect().top - ln1.getBoundingClientRect().top) < 1) : null;
+      const vlPkg = vls.find((el) => norm(el).includes("package main"));
+      const lnPkg = vlPkg ? lns.find((el) => Math.abs(el.getBoundingClientRect().top - vlPkg.getBoundingClientRect().top) < 1) : null;
+      return {
+        line1: readPair(ln1, vl1),
+        pkg: readPair(lnPkg, vlPkg),
+      };
+    })())`;
+
+    await sleep(1200);
+    await send("Page.navigate", { url: `http://127.0.0.1:${preferredPort}${route}` });
+    for (let attempt = 0; attempt < 50 && heldData.length === 0; attempt++) await sleep(100);
+    if (heldData.length === 0) throw new Error(`layout-check: ${route} did not request exercise data`);
+    for (const id of heldData.splice(0)) await send("Fetch.continueRequest", { requestId: id });
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if ((await evaluate(`document.querySelector(".editor-preview") !== null`)) === true) break;
+      await sleep(100);
+    }
+    await sleep(150);
+    const before = JSON.parse(String(await evaluate(previewExpr))) as SwapSnap;
+
+    for (const id of heldMonaco.splice(0)) await send("Fetch.continueRequest", { requestId: id });
+    await send("Fetch.disable");
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if ((await evaluate(`document.querySelector(".monaco-editor .view-line") !== null`)) === true) break;
+      await sleep(100);
+    }
+    await sleep(400);
+    const after = JSON.parse(String(await evaluate(monacoExpr))) as SwapSnap;
+    const cls = JSON.parse(String(await evaluate(`JSON.stringify(window.__cls)`))) as { value: number; sources: string[] }[];
+
+    const failures: string[] = [];
+    for (const rowKey of ["line1", "pkg"] as const) {
+      const a = before[rowKey];
+      const b = after[rowKey];
+      if (!a || !b) {
+        failures.push(`${route} swap ${rowKey}: missing row (${JSON.stringify(a)} -> ${JSON.stringify(b)})`);
+        continue;
+      }
+      for (const coord of ["lnRight", "codeLeft", "top"] as const) {
+        const diff = Math.abs(a[coord] - b[coord]);
+        if (diff > 0.5) {
+          failures.push(`${route} swap ${rowKey}.${coord}: ${a[coord].toFixed(2)} -> ${b[coord].toFixed(2)} (delta ${diff.toFixed(2)}px)`);
+        }
+      }
+    }
+    const clsTotal = cls.reduce((sum, entry) => sum + entry.value, 0);
+    if (clsTotal !== 0) {
+      failures.push(`${route} CLS: ${clsTotal.toFixed(6)} (${JSON.stringify(cls)})`);
+    }
+    return failures;
+  } finally {
+    socket?.close();
+    chrome.kill();
+    preview.kill();
+    await sleep(300);
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
 async function main(): Promise<void> {
   const failures: string[] = [];
   for (const [index, route] of ["/00-limit-crawler", "/04-graceful-sigint", "/08-pipeline"].entries()) {
@@ -271,6 +494,7 @@ async function main(): Promise<void> {
   }
   failures.push(...compareNarrow("/08-pipeline", await measure("/08-pipeline", 800, 4310)));
   failures.push(...compareNarrow("/08-pipeline", await measure("/08-pipeline", 500, 4311)));
+  failures.push(...(await checkEditorSwapAndCLS("/06-fan-out-fan-in", 1300, 4312)));
   if (failures.length > 0) {
     console.error(`layout-check: ${failures.length} failure(s)`);
     for (const failure of failures) console.error(`- ${failure}`);

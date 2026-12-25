@@ -81,6 +81,62 @@ const BUILTINS = new Set([
   "recover",
 ]);
 
+// Matches monaco-editor/languages/definitions/go/go.js verbatim so the static
+// preview highlights the exact same words as Monaco's Go Monarch grammar.
+const MONACO_KEYWORDS = new Set([
+  "break",
+  "case",
+  "chan",
+  "const",
+  "continue",
+  "default",
+  "defer",
+  "else",
+  "fallthrough",
+  "for",
+  "func",
+  "go",
+  "goto",
+  "if",
+  "import",
+  "interface",
+  "map",
+  "package",
+  "range",
+  "return",
+  "select",
+  "struct",
+  "switch",
+  "type",
+  "var",
+  "bool",
+  "true",
+  "false",
+  "uint8",
+  "uint16",
+  "uint32",
+  "uint64",
+  "int8",
+  "int16",
+  "int32",
+  "int64",
+  "float32",
+  "float64",
+  "complex64",
+  "complex128",
+  "byte",
+  "rune",
+  "uint",
+  "int",
+  "uintptr",
+  "string",
+  "nil",
+]);
+
+export interface HighlightOptions {
+  monaco?: boolean;
+}
+
 const ESC: Record<string, string> = {
   "&": "&amp;",
   "<": "&lt;",
@@ -119,7 +175,8 @@ function wrap(cls: string, text: string): string {
 
 // highlightGoHTML wraps Go tokens in span tags while preserving every input
 // character verbatim (including tabs, newlines, and whitespace).
-export function highlightGoHTML(src: string): string {
+export function highlightGoHTML(src: string, opts?: HighlightOptions): string {
+  const monaco = opts?.monaco === true;
   const n = src.length;
   let out = "";
   let i = 0;
@@ -260,14 +317,18 @@ export function highlightGoHTML(src: string): string {
       i++;
       while (i < n && isIdentPart(src.charCodeAt(i))) i++;
       const word = src.slice(start, i);
-      if (!afterDot) {
-        const cls = KEYWORDS.has(word)
-          ? "tok-kw"
-          : TYPES.has(word)
-            ? "tok-type"
-            : BUILTINS.has(word)
-              ? "tok-fn"
-              : null;
+      if (monaco || !afterDot) {
+        const cls = monaco
+          ? MONACO_KEYWORDS.has(word)
+            ? "tok-kw"
+            : null
+          : KEYWORDS.has(word)
+            ? "tok-kw"
+            : TYPES.has(word)
+              ? "tok-type"
+              : BUILTINS.has(word)
+                ? "tok-fn"
+                : null;
         if (cls !== null) {
           flushPlain(start);
           out += wrap(cls, word);
@@ -288,4 +349,46 @@ export function highlightGoHTML(src: string): string {
 
   flushPlain(n);
   return out;
+}
+
+// highlightGoLines highlights the whole source once and splits on newlines,
+// closing and reopening active spans across line boundaries so multi-line
+// comments and raw strings render cleanly on every row.
+export function highlightGoLines(src: string, opts?: HighlightOptions): string[] {
+  const normalized = src.replace(/\r\n?/g, "\n");
+  const html = highlightGoHTML(normalized, opts);
+  const lines: string[] = [];
+  const open: string[] = [];
+  const tagRe = /<(\/?)span[^>]*>/g;
+  let cur = "";
+  let at = 0;
+
+  const endLine = (): void => {
+    cur += "</span>".repeat(open.length);
+    lines.push(cur);
+    cur = open.join("");
+  };
+
+  const pushText = (chunk: string): void => {
+    const parts = chunk.split("\n");
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) endLine();
+      cur += parts[i]!;
+    }
+  };
+
+  for (let m = tagRe.exec(html); m; m = tagRe.exec(html)) {
+    pushText(html.slice(at, m.index));
+    at = tagRe.lastIndex;
+    if (m[1] === "/") {
+      open.pop();
+      cur += m[0];
+    } else {
+      open.push(m[0]);
+      cur += m[0];
+    }
+  }
+  pushText(html.slice(at));
+  lines.push(cur);
+  return lines;
 }

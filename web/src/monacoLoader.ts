@@ -15,7 +15,17 @@ export function loadMonaco(): Promise<Monaco> {
   if (loaded !== null) return Promise.resolve(loaded);
   if (!inflight) {
     inflight = import("./monaco.ts").then(
-      (mod) => {
+      async (mod) => {
+        if (typeof document !== "undefined" && typeof document.fonts?.load === "function") {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            document.fonts.load('16px "codicon"', "\ueab6").catch(() => {}),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 1800);
+            }),
+          ]);
+          clearTimeout(timer);
+        }
         loaded = mod.monaco;
         return mod.monaco;
       },
