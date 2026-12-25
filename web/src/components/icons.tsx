@@ -53,6 +53,19 @@ export const ResetIcon = (p: P) => (
   </svg>
 );
 
+export const ShareIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+  </svg>
+);
+
+export const TraceIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3 6h9M3 12h15M7 18h14" />
+  </svg>
+);
+
 export const LockIcon = (p: P) => (
   <svg {...base(p)} width={12} height={12}>
     <rect x="5" y="11" width="14" height="10" rx="2" />

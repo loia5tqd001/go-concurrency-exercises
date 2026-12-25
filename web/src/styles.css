@@ -1175,6 +1175,180 @@ a:focus-visible {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* ---------- execution trace timeline ---------- */
+
+.console-views {
+  display: flex;
+  gap: 2px;
+  padding: 4px 10px 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+.console-view-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font: 500 12px var(--sans);
+  padding: 4px 10px 6px;
+  cursor: pointer;
+}
+.console-view-tab:hover {
+  color: var(--fg);
+}
+.console-view-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.trace-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+.trace-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.trace-warn {
+  color: var(--fail);
+  font-weight: 600;
+}
+.trace-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.trace-banner {
+  padding: 5px 10px;
+  font-size: 12px;
+  background: var(--banner-bg);
+  border-bottom: 1px solid var(--border);
+}
+.trace-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 8px;
+}
+.trace-svg {
+  display: block;
+  min-width: 520px;
+}
+.trace-grid {
+  stroke: var(--border);
+  stroke-dasharray: 2 3;
+}
+.trace-sep {
+  stroke: color-mix(in srgb, var(--border) 55%, transparent);
+}
+.trace-axis {
+  fill: var(--fg-muted);
+  font: 10px var(--mono);
+}
+.trace-label {
+  fill: var(--fg);
+  font: 10.5px var(--mono);
+}
+.trace-label.is-bad {
+  fill: var(--fail);
+  font-weight: 600;
+}
+.trace-bar {
+  cursor: pointer;
+  stroke-width: 1;
+}
+.trace-bar.is-running {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+.trace-bar.is-blocked {
+  fill: var(--viz-wait-fill);
+  stroke: var(--viz-wait);
+}
+.trace-bar.is-runnable {
+  fill: var(--bg-hover);
+  stroke: var(--fg-muted);
+}
+.trace-bar.is-syscall {
+  fill: var(--viz-run-fill);
+  stroke: var(--accent);
+}
+.trace-bar.is-stuck {
+  fill: var(--viz-bad-fill);
+  stroke: var(--fail);
+}
+.trace-bar.is-active {
+  stroke: var(--fg);
+  stroke-width: 1.5;
+}
+.trace-empty,
+.trace-cap {
+  padding: 8px 10px;
+  margin: 0;
+}
+.trace-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  background: var(--bg);
+}
+.trace-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.trace-legend .sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  border: 1px solid transparent;
+}
+.trace-legend .sw.is-running {
+  background: var(--accent);
+}
+.trace-legend .sw.is-blocked {
+  background: var(--viz-wait-fill);
+  border-color: var(--viz-wait);
+}
+.trace-legend .sw.is-runnable {
+  background: var(--bg-hover);
+  border-color: var(--fg-muted);
+}
+.trace-legend .sw.is-stuck {
+  background: var(--viz-bad-fill);
+  border-color: var(--fail);
+}
+.trace-loc {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
 @keyframes pulse {
   50% {
     opacity: 0.25;

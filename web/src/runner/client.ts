@@ -113,8 +113,9 @@ export interface RunHandle {
 
 export function runBinary(
   binary: Uint8Array,
-  opts: { argv: string[]; dir: string; files: SourceFile[] },
+  opts: { argv: string[]; dir: string; files: SourceFile[]; tracePath?: string },
   onOutput: (text: string, fd: 1 | 2) => void,
+  onTrace?: (bytes: Uint8Array) => void,
 ): RunHandle {
   const worker = new Worker(new URL("./runner.worker.ts", import.meta.url), { type: "module" });
   let settle!: (v: number | "stopped") => void;
@@ -126,7 +127,10 @@ export function runBinary(
 
   worker.onmessage = (e: MessageEvent) => {
     if (e.data.type === "output") onOutput(e.data.text, e.data.fd);
-    else if (e.data.type === "exit") finish(e.data.code);
+    else if (e.data.type === "exit") {
+      if (e.data.trace && onTrace) onTrace(e.data.trace as Uint8Array);
+      finish(e.data.code);
+    }
   };
   worker.onerror = (e) => {
     onOutput(`runner failed: ${e.message}\n`, 2);

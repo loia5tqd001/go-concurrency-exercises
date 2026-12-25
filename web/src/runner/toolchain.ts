@@ -5,9 +5,10 @@ import { runGo, startGo } from "./go.ts";
 
 export type BuildMode = "test" | "run" | "check";
 
-export function testArgv(id: string, only?: string): string[] {
+export function testArgv(id: string, only?: string, tracePath?: string): string[] {
   const argv = [`${id}.test`, "-test.paniconexit0", "-test.timeout=10m0s", "-test.v=true", "-test.parallel=8"];
   if (only) argv.push(`-test.run=^${only}$`);
+  if (tracePath) argv.push(`-test.trace=${tracePath}`);
   return argv;
 }
 
@@ -176,17 +177,39 @@ export interface RunBinaryOptions {
   argv: string[];
   dir: string;
   files: SourceFile[];
+  tracePath?: string;
   onOutput: (fd: 1 | 2, bytes: Uint8Array) => void;
 }
 
-// runBinary runs a linked program in a fresh filesystem that holds only its
-// package's sources (some tests parse main.go) and an empty /tmp.
-export async function runBinary(binary: Uint8Array, opts: RunBinaryOptions): Promise<number> {
+export interface RunBinaryResult {
+  code: number;
+  trace?: Uint8Array;
+}
+
+// runBinaryWithTrace runs a linked program and optionally reads the Go
+// execution trace file written by -test.trace from the in-memory filesystem.
+export async function runBinaryWithTrace(binary: Uint8Array, opts: RunBinaryOptions): Promise<RunBinaryResult> {
   const fs = new MemFS();
   fs.mkdirAll("/tmp");
   fs.mkdirAll("/home/gopher");
   fs.mkdirAll(opts.dir);
   for (const f of opts.files) fs.writeFile(`${opts.dir}/${f.name}`, f.content);
   const module = await WebAssembly.compile(binary as BufferSource);
-  return runGo(module, { fs, argv: opts.argv, cwd: opts.dir, onOutput: opts.onOutput, detectDeadlock: true });
+  const code = await runGo(module, { fs, argv: opts.argv, cwd: opts.dir, onOutput: opts.onOutput, detectDeadlock: true });
+  let trace: Uint8Array | undefined;
+  if (opts.tracePath) {
+    try {
+      const raw = fs.readFile(opts.tracePath);
+      if (raw.byteLength > 0) trace = raw.slice();
+    } catch {
+      // Program may have exited or panicked before creating the trace file.
+    }
+  }
+  return { code, trace };
+}
+
+// runBinary runs a linked program in a fresh filesystem that holds only its
+// package's sources (some tests parse main.go) and an empty /tmp.
+export async function runBinary(binary: Uint8Array, opts: RunBinaryOptions): Promise<number> {
+  return (await runBinaryWithTrace(binary, opts)).code;
 }

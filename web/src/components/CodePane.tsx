@@ -6,14 +6,17 @@ import { monaco, monoFont } from "../monaco.ts";
 import { neighbours, type ExerciseScope } from "../recommended.ts";
 import { goClient, runBinary, useToolchain, type RunHandle } from "../runner/client.ts";
 import { benchArgv, testArgv, type BuildMode, type BuildRequest, type SourceFile } from "../runner/toolchain.ts";
+import { parseGoTrace, type ParsedTrace } from "../runner/traceParser.ts";
+import { decodeSharedCode, encodeSharedCode, hasSharedCodeHash } from "../share.ts";
 import { clearCode, hash, loadCode, saveCode, type Status } from "../storage.ts";
 import { navigate, routePath } from "../router.ts";
 import { openDoor, specTestNames, todaySceneId } from "../viz/doorIntent.ts";
 import type { VizSpec } from "../viz/engine/model.ts";
 import { hasViz } from "../viz/registry.ts";
-import { CheckIcon, CrossIcon, FormatIcon, InfoIcon, LockIcon, PlayIcon, ResetIcon, StopIcon, TerminalIcon } from "./icons.tsx";
+import { CheckIcon, CrossIcon, FormatIcon, InfoIcon, LockIcon, PlayIcon, ResetIcon, ShareIcon, StopIcon, TerminalIcon, TraceIcon } from "./icons.tsx";
 import { LocalBanner } from "./LocalBanner.tsx";
 import { paneFraction, Splitter } from "./Splitter.tsx";
+import { TracePanel } from "./TracePanel.tsx";
 
 type Busy = null | "test" | "run" | "build";
 type TestState = "running" | "pass" | "fail";
@@ -86,6 +89,11 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   const [busy, setBusyState] = useState<Busy>(null);
   const [tests, setTests] = useState<Record<string, TestState>>({});
   const [errorFiles, setErrorFiles] = useState<Set<string>>(new Set());
+  const [trace, setTrace] = useState<ParsedTrace | null>(null);
+  const [consoleTab, setConsoleTab] = useState<"output" | "trace">("output");
+  const [sharedBanner, setSharedBanner] = useState(false);
+  const [shareLabel, setShareLabel] = useState("Share");
+  const viewingSharedRef = useRef(false);
   const [stale, setStale] = useState(() => {
     const saved = loadCode(id);
     return !!saved && saved.base !== hash(scaffold) && saved.code !== scaffold;
@@ -185,12 +193,14 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   };
   openFile.current = switchTo;
 
-  const runTests = async (only?: string) => {
+  const runTests = async (only?: string, captureTrace = false) => {
     if (busyRef.current) return;
     if (summary.unsupported) return buildOnly();
     setBusy("test");
+    setConsoleTab("output");
+    if (!captureTrace) setTrace(null);
     consoleModel.clear();
-    consoleModel.command(`go test -v${only ? ` -run '^${only}$'` : ""} ./${id}`);
+    consoleModel.command(`go test -v${only ? ` -run '^${only}$'` : ""}${captureTrace ? " -trace=trace.out" : ""} ./${id}`);
     setTests((prev) => (only ? { ...prev, [only]: "running" } : {}));
     try {
       const req = request("test");
@@ -203,12 +213,28 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         if (!only) onStatus("failed");
         return;
       }
-      const argv = testArgv(id, only);
+      const tracePath = captureTrace ? "/tmp/trace.out" : undefined;
+      const argv = testArgv(id, only, tracePath);
       const started = performance.now();
-      const handle = runBinary(res.binary, { argv, dir, files: req.files }, (text, fd) => consoleModel.write(text, fd));
+      let captured: Uint8Array | undefined;
+      const handle = runBinary(
+        res.binary,
+        { argv, dir, files: req.files, tracePath },
+        (text, fd) => consoleModel.write(text, fd),
+        captureTrace ? (bytes) => { captured = bytes; } : undefined,
+      );
       runRef.current = handle;
       const code = await handle.exited;
       runRef.current = null;
+      if (captureTrace) {
+        if (captured && captured.byteLength > 0) {
+          setTrace(parseGoTrace(captured));
+          setConsoleTab("trace");
+        } else {
+          setTrace(null);
+          consoleModel.note("No trace data was captured for this run.", "dim");
+        }
+      }
       const secs = ((performance.now() - started) / 1000).toFixed(3);
       if (code === "stopped") {
         consoleModel.note("stopped", "fail");
@@ -255,6 +281,8 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   const runBenchmarks = async () => {
     if (busyRef.current || summary.unsupported) return;
     setBusy("test");
+    setConsoleTab("output");
+    setTrace(null);
     consoleModel.clear();
     consoleModel.command(`go test -run '^$' -bench . -benchmem -benchtime 200ms ./${id}`);
     try {
@@ -372,6 +400,39 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
     setStale(false);
   };
 
+  const shareCode = async () => {
+    const model = models.get("main.go");
+    if (!model) return;
+    try {
+      const hashPart = await encodeSharedCode(model.getValue());
+      const url = `${location.origin}/${id}${hashPart}`;
+      history.replaceState(null, "", `/${id}${hashPart}`);
+      await navigator.clipboard?.writeText(url);
+      setShareLabel("Copied");
+      setTimeout(() => setShareLabel("Share"), 2000);
+    } catch {
+      setShareLabel("Failed");
+      setTimeout(() => setShareLabel("Share"), 2000);
+    }
+  };
+
+  const keepShared = () => {
+    const model = models.get("main.go");
+    if (!model) return;
+    viewingSharedRef.current = false;
+    setSharedBanner(false);
+    saveCode(id, model.getValue(), scaffold);
+    history.replaceState(null, "", location.pathname);
+  };
+
+  const restoreSaved = () => {
+    viewingSharedRef.current = false;
+    setSharedBanner(false);
+    const saved = loadCode(id);
+    replaceMain(saved ? saved.code : scaffold);
+    history.replaceState(null, "", location.pathname);
+  };
+
   // The editor and the keyboard shortcuts call actions through a ref, so they
   // always reach the latest render's closures.
   const actions = useRef({ runTests, runMain, format, stop });
@@ -424,6 +485,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         onStatusRef.current(null);
       }
       clearTimeout(saveTimer);
+      if (viewingSharedRef.current) return;
       saveTimer = setTimeout(() => {
         saveTimer = undefined;
         saveCode(id, main.getValue(), scaffold);
@@ -448,7 +510,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
 
     return () => {
       removeEventListener("keydown", onKey);
-      if (saveTimer !== undefined) saveCode(id, main.getValue(), scaffold);
+      if (saveTimer !== undefined && !viewingSharedRef.current) saveCode(id, main.getValue(), scaffold);
       clearTimeout(check.timer);
       sub.dispose();
       runRef.current?.stop();
@@ -456,6 +518,25 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
       for (const m of models.values()) m.dispose();
       models.clear();
       editorRef.current = null;
+    };
+  }, []);
+
+  // Decode a #code=... link into the editor without overwriting localStorage.
+  useEffect(() => {
+    if (!hasSharedCodeHash(location.hash)) return;
+    let live = true;
+    decodeSharedCode(location.hash).then((decoded) => {
+      if (!live || decoded === null) return;
+      const model = models.get("main.go");
+      if (!model) return;
+      viewingSharedRef.current = true;
+      setSharedBanner(true);
+      setStale(false);
+      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: decoded }], () => null);
+      model.pushStackElement();
+    });
+    return () => {
+      live = false;
     };
   }, []);
 
@@ -510,6 +591,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         : null;
   const testNames = exercise.tests ?? [];
   const benchNames = exercise.benchmarks ?? [];
+  const fileNames = useMemo(() => new Set(files.map((f) => f.name)), [files]);
 
   return (
     <section className="code-pane" aria-label="Code">
@@ -551,6 +633,14 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         <div className="toolbar-actions">
           <button
             className="btn ghost"
+            onClick={shareCode}
+            aria-label="Share link to main.go"
+            title="Copy a link with your code compressed in the URL"
+          >
+            <ShareIcon /> <span className="label">{shareLabel}</span>
+          </button>
+          <button
+            className="btn ghost"
             onClick={format}
             disabled={!!busy || toolchain.phase === "error"}
             aria-label="Format main.go"
@@ -565,6 +655,18 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
       </div>
 
       <LocalBanner unsupported={summary.unsupported} />
+
+      {sharedBanner && (
+        <div className="banner" role="status">
+          Viewing shared code. Your saved copy is unchanged.
+          <button className="btn small" onClick={keepShared}>
+            Keep this copy
+          </button>
+          <button className="btn small ghost" onClick={restoreSaved}>
+            {loadCode(id) ? "Load my saved code" : "Reset to exercise"}
+          </button>
+        </div>
+      )}
 
       {stale && (
         <div className="banner" role="status">
@@ -614,6 +716,17 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
             >
               <TerminalIcon /> <span className="label">Run main</span>
             </button>
+            {!summary.unsupported && (
+              <button
+                className="btn"
+                onClick={() => runTests(undefined, true)}
+                disabled={!!busy || toolchain.phase === "error"}
+                aria-label="Run tests with execution trace"
+                title="Capture a real Go runtime/trace goroutine timeline"
+              >
+                <TraceIcon /> <span className="label">Trace</span>
+              </button>
+            )}
             <span className="spacer" />
             <details className="runtime-info">
               <summary className="btn ghost" aria-label="Browser runtime">
@@ -668,7 +781,42 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
               )}
             </div>
           )}
-          <div className="console-output" ref={consoleModel.attach} role="log" onClick={(e) => consoleModel.handleClick(e.target)} />
+          {trace !== null && (
+            <div className="console-views" role="tablist" aria-label="Console view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={consoleTab === "output"}
+                className={`console-view-tab${consoleTab === "output" ? " active" : ""}`}
+                onClick={() => setConsoleTab("output")}
+              >
+                Output
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={consoleTab === "trace"}
+                className={`console-view-tab${consoleTab === "trace" ? " active" : ""}`}
+                onClick={() => setConsoleTab("trace")}
+              >
+                Trace ({trace.summary.userGoroutines} G)
+              </button>
+            </div>
+          )}
+          <div
+            className="console-output"
+            hidden={trace !== null && consoleTab === "trace"}
+            ref={consoleModel.attach}
+            role="log"
+            onClick={(e) => consoleModel.handleClick(e.target)}
+          />
+          {trace !== null && consoleTab === "trace" && (
+            <TracePanel
+              trace={trace}
+              files={fileNames}
+              onOpenLocation={(file, line) => switchTo(file, line, 1)}
+            />
+          )}
         </div>
       </div>
     </section>

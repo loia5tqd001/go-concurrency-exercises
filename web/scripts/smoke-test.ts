@@ -9,7 +9,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { Toolchain, benchArgv, runBinary, testArgv, type SourceFile } from "../src/runner/toolchain.ts";
+import { Toolchain, benchArgv, runBinary, runBinaryWithTrace, testArgv, type SourceFile } from "../src/runner/toolchain.ts";
+import { parseGoTrace } from "../src/runner/traceParser.ts";
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (name: string) => {
@@ -77,6 +78,24 @@ const check = (ok: boolean, what: string, detail = "") => {
       ? await runBinary(bres.binary, { argv: benchArgv("probe"), dir, files: benchFiles, onOutput: (_, b) => (bout += new TextDecoder().decode(b)) })
       : -1;
     check(bres.ok && bcode === 0 && bout.includes("ns/op") && bout.includes("B/op"), "benchmarks run in WASM with -benchmem", bout);
+  }
+
+  {
+    const traceFiles = [
+      { name: "main.go", content: `package main\nimport ("sync"; "time")\nfunc worker(ch chan int, wg *sync.WaitGroup) { defer wg.Done(); time.Sleep(5 * time.Millisecond); ch <- 7 }\n` },
+      { name: "trace_test.go", content: `package main\nimport ("sync"; "testing")\nfunc TestTraceProbe(t *testing.T) { ch := make(chan int); var wg sync.WaitGroup; wg.Add(1); go worker(ch, &wg); <-ch; wg.Wait() }\n` },
+    ];
+    const testMain = `package main\nimport ("os"; "testing"; "testing/internal/testdeps"; _test "probe")\nvar tests = []testing.InternalTest{{"TestTraceProbe", _test.TestTraceProbe}}\nfunc init() { testdeps.ImportPath = "probe" }\nfunc main() { os.Exit(testing.MainStart(testdeps.TestDeps{}, tests, nil, nil, nil).Run()) }\n`;
+    const tres = await toolchain.build({ mode: "test", importPath: "probe", dir, lang: index.lang, files: traceFiles, testMain });
+    const trun = tres.binary
+      ? await runBinaryWithTrace(tres.binary, { argv: testArgv("probe", undefined, "/tmp/probe.trace"), dir, files: traceFiles, tracePath: "/tmp/probe.trace", onOutput: () => {} })
+      : { code: -1 };
+    const parsed = trun.trace ? parseGoTrace(trun.trace) : null;
+    check(
+      tres.ok && trun.code === 0 && parsed !== null && !parsed.summary.truncated && parsed.summary.userGoroutines >= 1,
+      "runtime/trace captures and decodes in WASM",
+      JSON.stringify(parsed?.summary),
+    );
   }
 }
 

@@ -1,13 +1,19 @@
 // The runner worker runs one linked program. It is created per run and
 // terminated afterwards, so Stop can always kill it, even mid-loop.
-import { runBinary, type SourceFile } from "./toolchain.ts";
+import { runBinaryWithTrace, type SourceFile } from "./toolchain.ts";
 
 // Matches the Go Playground's cap; past this a runaway print loop only
 // makes the page slow.
 const outputLimit = 4 << 20;
 
 self.onmessage = async (e: MessageEvent) => {
-  const { binary, argv, dir, files } = e.data as { binary: Uint8Array; argv: string[]; dir: string; files: SourceFile[] };
+  const { binary, argv, dir, files, tracePath } = e.data as {
+    binary: Uint8Array;
+    argv: string[];
+    dir: string;
+    files: SourceFile[];
+    tracePath?: string;
+  };
 
   const decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
   let buffered = "";
@@ -44,12 +50,16 @@ self.onmessage = async (e: MessageEvent) => {
   };
 
   let code: number;
+  let trace: Uint8Array | undefined;
   try {
-    code = await runBinary(binary, { argv, dir, files, onOutput });
+    const result = await runBinaryWithTrace(binary, { argv, dir, files, tracePath, onOutput });
+    code = result.code;
+    trace = result.trace;
   } catch (err) {
     onOutput(2, new TextEncoder().encode(`\n${err}\n`));
     code = 2;
   }
   flush();
-  self.postMessage({ type: "exit", code });
+  if (trace) self.postMessage({ type: "exit", code, trace }, { transfer: [trace.buffer] });
+  else self.postMessage({ type: "exit", code });
 };
