@@ -14,6 +14,7 @@ The fix uses weighted round-robin. Every `agingPeriod` cycles, it serves one wai
 
 `check_test.go` checks both the livelock fix and the fairness policy.
 
+<!-- check:solution -->
 ```go {35,36,40,41,78,80}
 package main
 

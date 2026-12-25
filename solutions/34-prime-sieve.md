@@ -71,6 +71,7 @@ times.
 
 ## Approach: one real `done`, shared by the whole chain
 
+<!-- check:solution -->
 ```go {2,3,5,11}
 func Primes(n int) []int {
 	done := make(chan struct{})

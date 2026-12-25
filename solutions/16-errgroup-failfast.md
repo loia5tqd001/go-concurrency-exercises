@@ -50,6 +50,7 @@ The other two tests pass by accident. The naive code runs tasks one at a time, s
 
 ## Approach 1: `sync.WaitGroup` + `sync.Once`
 
+<!-- check:solution -->
 ```go {17,21,22}
 package main
 

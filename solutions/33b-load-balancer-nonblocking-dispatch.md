@@ -44,6 +44,7 @@ Give `Balance` an internal backlog with no fixed size. Turn the dispatch
 send into a `select` case. A `nil` channel enables or disables that
 case. It is no longer a blocking statement outside `select`:
 
+<!-- check:solution -->
 ```go {5,10,17}
 func (b *Balancer) Balance(work <-chan Request) {
 	var backlog []Request

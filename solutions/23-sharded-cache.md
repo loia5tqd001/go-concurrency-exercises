@@ -63,6 +63,7 @@ Inside `synctest.Test`, the fake clock would run forever. It would not see the b
 
 ## Approach 1: fixed sharding by first byte
 
+<!-- check:solution -->
 ```go {40,49,51,52}
 package main
 

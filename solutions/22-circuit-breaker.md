@@ -66,6 +66,7 @@ It uses `waitWithTimeout` and `executeWithTimeout`. A self-deadlocking version f
 
 ## Approach 1: mutex-protected state machine
 
+<!-- check:solution -->
 ```go {53,58,80,81,102,119}
 package main
 

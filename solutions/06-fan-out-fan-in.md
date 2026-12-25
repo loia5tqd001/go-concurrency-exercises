@@ -54,6 +54,7 @@ Start one goroutine per URL and collect thumbnails over a channel. Wait
 for all goroutines with a `sync.WaitGroup` and close `results` once they
 finish:
 
+<!-- check:solution -->
 ```go {2,5-14}
 func GenerateThumbnails(urls []string) []Thumbnail {
 	results := make(chan Thumbnail)

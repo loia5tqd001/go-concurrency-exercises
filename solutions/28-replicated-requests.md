@@ -76,6 +76,7 @@ The naive answer is correct. Its cleanup is not.
 
 ## Approach 1: a single shared `stop` channel, closed via `defer`
 
+<!-- check:solution -->
 ```go {36,37,39,43}
 package main
 

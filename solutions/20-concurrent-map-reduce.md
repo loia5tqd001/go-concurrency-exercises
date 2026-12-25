@@ -56,6 +56,7 @@ This is the design the exercise asks for. Each chunk gets its own goroutine.
 
 Each goroutine writes to its own local `map[string]int`. The map phase uses no shared mutable state. One sequential reduce step runs after every goroutine finishes.
 
+<!-- check:solution -->
 ```go {13,17}
 func WordCount(chunks []string) map[string]int {
 	partials := make([]map[string]int, len(chunks))

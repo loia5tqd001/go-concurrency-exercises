@@ -53,6 +53,7 @@ one after the other.
 
 ## Approach 1 (recommended default): `sync.OnceValue`, keyed by a map
 
+<!-- check:solution -->
 ```go {19,21,29}
 package main
 

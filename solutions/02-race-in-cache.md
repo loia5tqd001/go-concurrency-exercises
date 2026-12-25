@@ -127,6 +127,7 @@ key. The cost is that all cache access runs one call at a time.
 
 Keep `Loader` and `main()` from `main.go` unchanged below.
 
+<!-- check:solution -->
 ```go {22,38,39}
 package main
 

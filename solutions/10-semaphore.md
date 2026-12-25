@@ -70,6 +70,7 @@ no cap, so it can hit the API limit. Add a cap inside `FetchAll`.
 
 ## Approach 1: A hand-rolled counting semaphore (buffered channel), one goroutine per request
 
+<!-- check:solution -->
 ```go {7,14,15}
 const maxInFlight = 2
 

@@ -38,6 +38,7 @@ true when nothing is stored.
 
 ## The fix: a mutex-guarded map and `sync.WaitGroup` as the join point
 
+<!-- check:solution -->
 ```go {18,20,32,34}
 type call struct {
 	wg  sync.WaitGroup

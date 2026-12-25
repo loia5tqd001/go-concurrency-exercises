@@ -4,6 +4,7 @@
 //	go run ./tools/check lint      [-src=worktree|index|head]
 //	go run ./tools/check gen       rewrite the generated README sections
 //	go run ./tools/check scaffolds [-src=index|worktree|head] [-runs=N] [exercise...]
+//	go run ./tools/check solutions [-src=head|index|worktree] [-race] [-count=N] [exercise...]
 //	go run ./tools/check try       [-race] [-count=N] <exercise> <main.go>
 //	go run ./tools/check precommit (the git pre-commit hook)
 //	go run ./tools/check hook edit|bash|stop (Claude Code hooks, JSON on stdin)
@@ -34,6 +35,7 @@ commands:
   lint       static rules: layout, README tables, docs, comments, gofmt, browser support
   gen        rewrite the generated sections of README.md and solutions/README.md
   scaffolds  every scaffold must build, pass go vet, and fail its own tests fast
+  solutions  every marked reference solution in solutions/ must pass go test -race
   try        run an exercise's tests against a candidate main.go, in a temp copy
   precommit  what the git pre-commit hook runs
   hook       Claude Code hooks (edit, bash, stop)
@@ -53,6 +55,8 @@ func main() {
 		err = runGen(args)
 	case "scaffolds":
 		err = runScaffolds(args)
+	case "solutions":
+		err = runSolutions(args)
 	case "try":
 		err = runTry(args)
 	case "precommit":

@@ -1,7 +1,7 @@
 # Entry points for people and agents. AGENTS.md says when to run each one.
 # All of them call tools/check, which holds the rules.
 
-.PHONY: setup lint gen check verify try web-data web-check web-shots
+.PHONY: setup lint gen check solutions verify try web-data web-check web-shots
 
 # Install the commit gate (.githooks/pre-commit). Run once per clone.
 setup:
@@ -15,10 +15,13 @@ lint:
 gen:
 	go run ./tools/check gen
 
-# Everything the commit gate checks: lint, plus every scaffold in the index
-# builds, passes go vet, and fails its own tests fast.
+# Every scaffold in the index builds, passes go vet, and fails its own tests fast.
 check: lint
 	go run ./tools/check scaffolds
+
+# Every marked reference solution in solutions/ passes go test -race against HEAD.
+solutions:
+	go run ./tools/check solutions -src=head
 
 # EX=36: your scaffold in the working tree fails its tests 10 times in 10.
 verify:

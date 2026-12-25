@@ -33,6 +33,7 @@ broken part. `check_test.go` catches it directly.
 
 ## The fix: `select` + `default`
 
+<!-- check:solution -->
 ```go {5,6}
 func (q *Queue) Submit(job Job) error {
 	select {

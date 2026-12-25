@@ -46,6 +46,7 @@ The common Go pattern has three parts. Listen for `os.Interrupt` on a
 buffered channel. Run the process in its own goroutine. Run `Stop()` in
 another goroutine. Then `main` can still listen for a second signal.
 
+<!-- check:solution -->
 ```go {15,16,25-28,33-38}
 package main
 

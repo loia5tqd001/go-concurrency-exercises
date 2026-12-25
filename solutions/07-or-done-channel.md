@@ -52,6 +52,7 @@ notices that `done` closed.
 The fix starts one goroutine. It forwards values from `c` to a new `out`
 channel. It uses `select` at both points that can block forever:
 
+<!-- check:solution -->
 ```go {8,9,15,17}
 func orDone(done <-chan struct{}, c <-chan int) <-chan int {
 	out := make(chan int)

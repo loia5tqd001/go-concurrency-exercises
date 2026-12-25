@@ -64,6 +64,7 @@ The race detector reports the unprotected `balance` access. Concurrent withdrawa
 
 One goroutine, `run`, owns `balance` as a local variable. No other goroutine touches it. `run` reads requests from an unbuffered channel and handles them one at a time. There is no shared access and no race, so no lock is needed.
 
+<!-- check:solution -->
 ```go {42,50,77}
 package main
 

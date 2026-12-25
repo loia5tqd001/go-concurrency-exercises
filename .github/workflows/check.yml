@@ -21,6 +21,8 @@ jobs:
       # committed solution or a test that does not catch the bug reliably.
       - name: Every scaffold builds and fails its own tests
         run: go run ./tools/check scaffolds -src=head -runs=3
+      - name: Every reference solution in solutions/ passes with -race
+        run: go run ./tools/check solutions -src=head
 
   web:
     runs-on: ubuntu-latest

@@ -96,6 +96,7 @@ delivery so each output advances and closes independently.
 
 ## The fix: per-output completion tracking, independent closers
 
+<!-- check:solution -->
 ```go {36,48,75-76,85-86}
 package main
 

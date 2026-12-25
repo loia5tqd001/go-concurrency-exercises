@@ -53,6 +53,7 @@ each one to nil after its output receives the value. A nil channel is
 never ready in a `select`. The inner loop ends when both are nil or
 `done` closes.
 
+<!-- check:solution -->
 ```go {38,42,44}
 package main
 

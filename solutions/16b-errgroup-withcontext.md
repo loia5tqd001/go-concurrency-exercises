@@ -69,6 +69,7 @@ Every other test calls `WithContext(context.Background())`. The parent test pass
 
 ## The fix: `context.WithCancel` + calling `cancel` from both `Go` and `Wait`
 
+<!-- check:solution -->
 ```go {20,32,42}
 package main
 

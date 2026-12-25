@@ -37,6 +37,7 @@ shared gate. Every goroutine must pass through it before `Fetch`.
 The three highlighted lines are the full change. The rest is the starting
 code.
 
+<!-- check:solution -->
 ```go {6,12,23}
 package main
 

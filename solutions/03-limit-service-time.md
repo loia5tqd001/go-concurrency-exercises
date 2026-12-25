@@ -52,6 +52,7 @@ The current `check_test.go` fails these tests:
 
 ## Approach 1: `context.WithTimeout` racing `process` in a goroutine, one mutex per user
 
+<!-- check:solution -->
 ```go {14,16,35,42,57,61}
 package main
 

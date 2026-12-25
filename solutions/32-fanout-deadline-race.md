@@ -37,6 +37,7 @@ Return `&result, nil` when every writer finishes before `ctx`, or `nil, ctx.Err(
 
 ## Approach 1: Check `ctx.Err()` first, then race `wg.Wait()` against `ctx.Done()`
 
+<!-- check:solution -->
 ```go {2,3,15,17,18,26}
 func Construct(ctx context.Context, basic, shipping, refund, history Component) (*Result, error) {
 	if err := ctx.Err(); err != nil {

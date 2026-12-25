@@ -53,6 +53,7 @@ These tests use the real clock, not `synctest.Test`. In a `synctest` bubble, a b
 
 This is the simplest design without recursion. Start one goroutine per input. Each goroutine watches its own input and the shared output. `sync.Once` decides which one closes the output.
 
+<!-- check:solution -->
 ```go {12-13,15-16,19-26}
 package main
 

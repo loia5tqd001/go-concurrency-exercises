@@ -46,6 +46,7 @@ on the very first concurrent `Complete`/`Timeout` pair.
 
 ## The fix: `atomic.Bool` `CompareAndSwap`, no retry loop needed
 
+<!-- check:solution -->
 ```go {7,15}
 type Responder struct {
 	notify  func(outcome string)

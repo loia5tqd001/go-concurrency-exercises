@@ -83,6 +83,7 @@ The input is `readings := []string{"10", "abc", "5", "0", "-3", "xyz", "0", "7"}
 
 The fix removes each failure-path `return`. Each stage builds the right `Result`, then continues:
 
+<!-- check:solution -->
 ```go {30-35,56}
 package main
 

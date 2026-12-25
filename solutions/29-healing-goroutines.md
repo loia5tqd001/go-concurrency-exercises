@@ -59,6 +59,7 @@ through. It never restarts a stalled ward or creates a fresh `wardDone`.
 
 ## Approach: one monitoring goroutine, per-generation steward-owned `wardDone`
 
+<!-- check:solution -->
 ```go {32,33,76,81,97,98,99}
 package main
 

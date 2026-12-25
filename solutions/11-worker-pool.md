@@ -52,6 +52,7 @@ job. A pool must keep the count fixed even when the input grows.
 
 ## Approach 1: Fixed-size worker pool, fan-in through a results channel
 
+<!-- check:solution -->
 ```go {28,32,33}
 const numWorkers = 4
 

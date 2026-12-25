@@ -37,6 +37,7 @@ Each `w.requests` channel has capacity `16` (`requestBacklogPerWorker`), so requ
 
 Drain `b.done` in the same `select` as `work`:
 
+<!-- check:solution -->
 ```go {6,7,8}
 func (b *Balancer) Balance(work <-chan Request) {
 	for {

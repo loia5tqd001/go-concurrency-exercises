@@ -61,6 +61,7 @@ Many timing tests in this repo use `testing/synctest`. This test uses the real c
 
 ## Approach 1: `container/heap` + `sync.Cond`
 
+<!-- check:solution -->
 ```go {30,32,74,75}
 package main
 

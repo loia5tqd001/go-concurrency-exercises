@@ -52,6 +52,7 @@ This is not a small timing issue. It is a memory bug that grows with the input s
 
 Replace the slice with a channel of size 2. Once that buffer fills, the next `ch <- produce(i)` blocks. The producer waits until the consumer drains one item. This is backpressure. It works for any `itemCount`.
 
+<!-- check:solution -->
 ```go {10,20,25}
 package main
 

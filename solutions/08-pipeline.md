@@ -87,6 +87,7 @@ The stage closes `out` with `defer`.
 Every blocking channel operation also waits on `<-done`. This applies to
 reads from `in` and sends to `out`. A stage then cannot wait forever.
 
+<!-- check:solution -->
 ```go {12,38,41,71,74}
 func generator(done <-chan struct{}, nums ...int) <-chan int {
 	out := make(chan int)

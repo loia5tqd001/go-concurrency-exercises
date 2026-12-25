@@ -56,6 +56,7 @@ FAIL
 
 ## Approach 1: `sync.WaitGroup` + a small closer goroutine
 
+<!-- check:solution -->
 ```go {19,21,30,31}
 package main
 

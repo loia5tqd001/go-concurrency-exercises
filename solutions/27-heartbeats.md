@@ -106,6 +106,7 @@ All three failures have the same cause. They fail cleanly, with no hang, `syncte
 
 ## The fix
 
+<!-- check:solution -->
 ```go {37-44,87,92,93,100}
 package main
 

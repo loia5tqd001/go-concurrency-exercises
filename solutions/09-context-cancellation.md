@@ -68,6 +68,7 @@ The extra `ctx.Err()` checks in Approach 1 are optional safeguards.
 
 ## Approach 1: Propagate `ctx`, check for done/failure between each layer
 
+<!-- check:solution -->
 ```go {6,15,24}
 func HandleRequest(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {

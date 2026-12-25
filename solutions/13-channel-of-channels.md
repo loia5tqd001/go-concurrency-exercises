@@ -101,6 +101,7 @@ Close the output after `chanStream` closes and `wg.Wait()` finishes. This
 means every shard is empty. Check `done` in the dispatcher and every
 forwarder. Closing it stops all blocked code.
 
+<!-- check:solution -->
 ```go {22,27,53}
 package main
 

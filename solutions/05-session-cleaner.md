@@ -54,6 +54,7 @@ last update. `UpdateSessionData` resets that same timer. It does not
 replace it. Each session then has at most one pending callback. The
 callback goroutine lives only for the `AfterFunc` duration.
 
+<!-- check:solution -->
 ```go {53,73,109}
 package main
 

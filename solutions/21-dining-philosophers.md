@@ -82,6 +82,7 @@ This is the simplest fix. Each philosopher locks the lower-indexed fork first.
 
 It does not matter whether that fork is on the left or right. The pause was only there to make the bug repeat. A real fix removes it.
 
+<!-- check:solution -->
 ```go {5,6}
 func (p *Philosopher) Dine(wg *sync.WaitGroup, mealsEaten *int32) {
 	defer wg.Done()

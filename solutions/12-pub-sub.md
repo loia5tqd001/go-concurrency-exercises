@@ -61,6 +61,7 @@ protects it. Each channel has a buffer of 8. `Publish` uses
 `select`/`default`, so a full buffer drops one event for one subscriber.
 `Unsubscribe` takes the same lock and deletes the entry.
 
+<!-- check:solution -->
 ```go {34,49,64-65}
 package main
 

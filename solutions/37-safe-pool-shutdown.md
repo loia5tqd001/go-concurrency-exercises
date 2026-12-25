@@ -34,6 +34,7 @@ without luck.
 
 ## The fix: `sync.RWMutex`-guarded `closed` flag
 
+<!-- check:solution -->
 ```go {9,16,21,25}
 type Pool struct {
 	mu     sync.RWMutex

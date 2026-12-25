@@ -62,6 +62,7 @@ needs its own slice, deadline timer, and "already fired" flag. Then one
 batch can fire while the next opens. You do not need to reset shared
 fields under the new batch.
 
+<!-- check:solution -->
 ```go
 type batch struct {
 	requests  []int
@@ -83,6 +84,7 @@ type Collector struct {
 
 ### Add: open or join a batch, fire on count, reject after close
 
+<!-- check:solution -->
 ```go {12,17,37}
 func (c *Collector) Add(request int) <-chan Result {
 	ch := make(chan Result, 1)
@@ -133,6 +135,7 @@ the first request.
 
 ### detach: the one gate shared by all three triggers
 
+<!-- check:solution -->
 ```go {6,9,13,16}
 // detach marks b as fired - idempotent, only the first caller (from
 // whichever trigger: count reached, deadline, or Close) ever gets
@@ -235,6 +238,7 @@ batch A's request slice.
 
 ### Close: stop, flush, wait — bounded by ctx
 
+<!-- check:solution -->
 ```go {3,7,24}
 func (c *Collector) Close(ctx context.Context) error {
 	c.mu.Lock()

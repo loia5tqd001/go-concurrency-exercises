@@ -58,6 +58,7 @@ designs keep the producer single-threaded, so neither needs a mutex.
 This is the common Go fix. Make the producer stream results. Do not wait
 for a full slice.
 
+<!-- check:solution -->
 ```go {1,2,3,4,10,17}
 func producer(stream Stream) <-chan *Tweet {
 	out := make(chan *Tweet)

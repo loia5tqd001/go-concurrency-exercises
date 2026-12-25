@@ -27,6 +27,7 @@ The starter code ignores `ctx` and always blocks until `handler` returns:
 
 ## Approach 1: Check `ctx.Err()` first, then race `handler` against `ctx.Done()`
 
+<!-- check:solution -->
 ```go {2,3,10,18,20}
 func Serve(ctx context.Context, handler func() (string, error)) (string, error) {
 	if err := ctx.Err(); err != nil {
