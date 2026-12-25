@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { exerciseById, prefetchExercise } from "../data.ts";
+import { preloadMonaco } from "../monacoLoader.ts";
 import { onLinkClick } from "../router.ts";
 import { prefetchViz } from "../viz/useVizSpec.ts";
 
@@ -127,6 +128,7 @@ export function PatternMatrix() {
                         prefetchViz(s.id);
                       }
                     }}
+                    onPointerDown={() => preloadMonaco()}
                     onFocus={() => {
                       const s = exerciseById.get(c.id);
                       if (s) {

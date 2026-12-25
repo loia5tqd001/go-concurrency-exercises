@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { prefetchExercise, site } from "../data.ts";
+import { preloadMonaco } from "../monacoLoader.ts";
 import { recommendedExercises, type ExerciseScope } from "../recommended.ts";
 import { onLinkClick } from "../router.ts";
 import type { Status } from "../storage.ts";
@@ -124,6 +125,7 @@ export function Sidebar({ current, scope, onScopeChange, statuses, open, modal, 
                 prefetchExercise(e);
                 prefetchViz(e.id);
               }}
+              onPointerDown={() => preloadMonaco()}
               onFocus={() => {
                 prefetchExercise(e);
                 prefetchViz(e.id);

@@ -4,6 +4,7 @@
 
 import { useMemo, useState } from "react";
 import { exerciseById, prefetchExercise } from "../data.ts";
+import { preloadMonaco } from "../monacoLoader.ts";
 import { onLinkClick } from "../router.ts";
 import { prefetchViz, useVizSpec } from "../viz/useVizSpec.ts";
 import { Player } from "../viz/view/Player.tsx";
@@ -90,6 +91,7 @@ export function HeroDemo() {
               prefetchViz(s.id);
             }
           }}
+          onPointerDown={() => preloadMonaco()}
           onFocus={() => {
             const s = exerciseById.get(demoId);
             if (s) {

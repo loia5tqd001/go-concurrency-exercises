@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { getCachedHome, loadHome, prefetchExercise, site } from "../data.ts";
+import { preloadMonaco } from "../monacoLoader.ts";
 import { stripHomePreamble } from "../markdown.ts";
 import { nextRecommended, recommendedExercises } from "../recommended.ts";
 import { onLinkClick } from "../router.ts";
@@ -64,6 +65,7 @@ export function Home({ statuses }: Props) {
                     prefetchExercise(rec.next!);
                     prefetchViz(rec.next!.id);
                   }}
+                  onPointerDown={() => preloadMonaco()}
                   onFocus={() => {
                     prefetchExercise(rec.next!);
                     prefetchViz(rec.next!.id);
@@ -80,6 +82,7 @@ export function Home({ statuses }: Props) {
                     prefetchExercise(first);
                     prefetchViz(first.id);
                   }}
+                  onPointerDown={() => preloadMonaco()}
                   onFocus={() => {
                     prefetchExercise(first);
                     prefetchViz(first.id);

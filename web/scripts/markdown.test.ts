@@ -55,3 +55,12 @@ test("stripHomePreamble removes everything up to WEB:HOME-START", () => {
   assert.equal(stripHomePreamble(md), "## Overview\n\nTable");
   assert.equal(stripHomePreamble("## Overview"), "## Overview");
 });
+
+test("banded Go fences highlight synchronously and keep data-src newlines for copy", () => {
+  const md = "```go {2}\nfunc add(a, b int) int {\n\treturn a + b\n}\n```";
+  const html = renderMarkdownCore(md, CTX, OPTS);
+  assert.match(html, /data-src="func add\(a, b int\) int \{\n\treturn a \+ b\n\}"/);
+  assert.match(html, /<span class="md-line hl">.*<span class="tok-kw">return<\/span> a \+ b<\/span>/);
+  assert.match(html, /<span class="tok-kw">func<\/span>/);
+  assert.match(html, /<span class="tok-type">int<\/span>/);
+});

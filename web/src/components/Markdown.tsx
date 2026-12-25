@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { linesFromAttr, renderMarkdown, wrapCodeLines, type DocContext } from "../markdown.ts";
-import { monaco } from "../monaco.ts";
+import { renderMarkdown, type DocContext } from "../markdown.ts";
 import { navigate } from "../router.ts";
-import { getEffectiveTheme, onThemeChange } from "../theme.ts";
 import type { SceneDef, VizSpec } from "../viz/engine/model.ts";
 import { GOAL_IN_PROBLEM, VizDoor } from "../viz/VizDoor.tsx";
 import { Player } from "../viz/view/Player.tsx";
@@ -31,17 +29,6 @@ interface DoorLayout {
 }
 
 const NO_DOORS: DoorLayout = { slots: [], stale: [], missing: [] };
-
-const MAX_COLOR_CACHE = 400;
-const colorizeCache = new Map<string, string>();
-
-function setCachedColor(key: string, value: string): void {
-  if (colorizeCache.size >= MAX_COLOR_CACHE) {
-    const oldest = colorizeCache.keys().next().value;
-    if (oldest !== undefined) colorizeCache.delete(oldest);
-  }
-  colorizeCache.set(key, value);
-}
 
 type ProblemTier = "today" | "goal";
 
@@ -133,72 +120,14 @@ export function Markdown({ src, ctx, onOpenFile, spec = null }: Props) {
     };
   }, [html, spec]);
 
-  useLayoutEffect(() => {
-    // Highlight Go blocks with the editor's own tokenizer, so code in the
-    // docs looks exactly like code in the editor. Cached hits and non-Go
-    // line banding apply before paint to avoid flashes on tab switches.
-    let live = true;
-    let gen = 0;
-    const root = ref.current;
-    if (root === null) return undefined;
-    // The copy button reads the fence as written, before colorize or banding
-    // rewrites the markup.
-    for (const code of root.querySelectorAll<HTMLElement>("pre.md-code > code")) {
-      code.dataset.src ??= code.textContent ?? "";
-    }
-    const paint = (code: HTMLElement, text: string): string => {
-      const hl = linesFromAttr(code.dataset.hl);
-      return hl.size ? wrapCodeLines(text, hl) : text;
-    };
-    const colorize = () => {
-      const myGen = ++gen;
-      const theme = getEffectiveTheme();
-      for (const code of root.querySelectorAll<HTMLElement>('code[data-lang="go"]')) {
-        const src = code.dataset.src ?? "";
-        const hlAttr = code.dataset.hl ?? "";
-        const cacheKey = `${theme}\0${hlAttr}\0${src}`;
-        const cached = colorizeCache.get(cacheKey);
-        if (cached !== undefined) {
-          code.innerHTML = cached;
-          continue;
-        }
-        const hl = linesFromAttr(code.dataset.hl);
-        if (hl.size && !code.dataset.banded) {
-          code.innerHTML = wrapCodeLines(code.innerHTML, hl);
-          code.dataset.banded = "1";
-        }
-        monaco.editor.colorize(src, "go", { tabSize: 4 }).then((out) => {
-          const painted = paint(code, out);
-          setCachedColor(cacheKey, painted);
-          if (live && myGen === gen) {
-            code.innerHTML = painted;
-            code.dataset.banded = hl.size ? "1" : "";
-          }
-        });
-      }
-    };
-    // Other languages are not colorized, so their markup is already final.
-    for (const code of root.querySelectorAll<HTMLElement>('code[data-hl]:not([data-lang="go"])')) {
-      if (!code.dataset.banded) {
-        code.innerHTML = paint(code, code.innerHTML);
-        code.dataset.banded = "1";
-      }
-    }
-    colorize();
-    const unsubscribe = onThemeChange(colorize);
-    return () => {
-      live = false;
-      unsubscribe();
-    };
-  }, [html]);
-
   const copyTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
 
   // The button lives in the rendered HTML, not in React state, so its label
   // is swapped in place and put back after a moment.
   const copyBlock = async (button: HTMLButtonElement): Promise<void> => {
-    const text = button.parentElement?.querySelector("code")?.dataset.src ?? "";
+    const code = button.parentElement?.querySelector<HTMLElement>("code");
+    const text = code?.dataset.src ?? code?.textContent ?? "";
     if (text === "") return;
     const ok = await writeClipboard(text);
     window.clearTimeout(copyTimer.current);

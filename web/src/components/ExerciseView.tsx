@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { getCachedExercise, loadExercise, type Exercise, type ExerciseSummary } from "../data.ts";
+import { preloadMonaco } from "../monacoLoader.ts";
 import type { ExerciseScope } from "../recommended.ts";
 import type { Status } from "../storage.ts";
 import type { VizSpec } from "../viz/engine/model.ts";
@@ -43,6 +44,7 @@ export function ExerciseView({ summary, tab, scope, onScopeChange, statuses, onS
   tabRef.current = tab;
 
   useEffect(() => {
+    preloadMonaco();
     setError((prev) => (prev && prev.id !== summary.id ? null : prev));
     const cachedEx = getCachedExercise(summary);
     if (cachedEx !== null && isVizSettled(summary.id)) {
@@ -120,7 +122,7 @@ function ExerciseWorkspace({ summary, exercise, spec, tab, scope, onScopeChange,
   const workspaceRef = useRef<HTMLDivElement>(null);
   const openFile = useRef<OpenFile>(() => {});
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     scrollTo(0, 0);
   }, [summary.id, tab]);
 
@@ -188,7 +190,7 @@ function LoadingWorkspace({ summary, tab, status }: { summary: ExerciseSummary; 
           </div>
         </div>
         <LocalBanner unsupported={summary.unsupported} />
-        <div className="split-y">
+        <div className="split-y" style={{ "--editor-frac": `${paneFraction("editor-frac", 0.62) * 100}%` } as CSSProperties}>
           <div className="editor-host loading-surface" aria-hidden="true" />
           <div className="splitter splitter-y" aria-hidden="true" />
           <div className="console" aria-hidden="true">

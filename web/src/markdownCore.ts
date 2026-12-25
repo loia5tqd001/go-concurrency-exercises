@@ -1,5 +1,6 @@
 // Pure Markdown renderer and helpers shared by the browser app and Node tests.
 import { Marked } from "marked";
+import { highlightGoHTML } from "./goHighlight.ts";
 import { diagramHash } from "./viz/engine/diagramHash.ts";
 
 export interface DocContext {
@@ -156,18 +157,24 @@ export function renderMarkdownCore(src: string, ctx: DocContext, opts: MarkdownO
       code({ text, lang }) {
         // A fence may name the lines that carry the idea: ```go {6,12,23}.
         // The numbers are 1-based and count from the first line of the block.
-        // Markdown.tsx bands them once the block has been colorized.
+        // Go highlighting and line banding run synchronously here so the docs
+        // paint cleanly on frame 1 with zero async colorize flash.
         const [l = "", ...rest] = (lang ?? "").trim().split(/\s+/);
         const hl = fenceLines(rest.join(" "));
         const attr = hl.length ? ` data-hl="${hl.join(",")}"` : "";
+        // wrapCodeLines omits newlines between block-level .md-line spans, so
+        // store the original source for the Copy button when lines are banded.
+        const srcAttr = hl.length ? ` data-src="${escapeHTML(text)}"` : "";
         // A plain fence is the hand-drawn diagram, not a code sample. Its
         // normalized hash lets the visualisation door mount on the exact
         // fence a spec pinned (artist review section 2.6).
         const diagram = l === "" || l === "text" ? ` data-diagram="${diagramHash(text)}"` : "";
+        const rawBody = l === "go" ? highlightGoHTML(text) : escapeHTML(text);
+        const body = hl.length ? wrapCodeLines(rawBody, new Set(hl)) : rawBody;
         // The wrapper is the copy button's positioning frame: the pre itself
         // scrolls sideways, so a button inside it would leave the view with
         // the code.
-        return `<div class="md-code-wrap"><pre class="md-code"${diagram}><code data-lang="${escapeHTML(l)}"${attr}>${escapeHTML(text)}</code></pre><button class="md-copy" type="button">Copy</button></div>\n`;
+        return `<div class="md-code-wrap"><pre class="md-code"${diagram}><code data-lang="${escapeHTML(l)}"${attr}${srcAttr}>${body}</code></pre><button class="md-copy" type="button">Copy</button></div>\n`;
       },
     },
   });

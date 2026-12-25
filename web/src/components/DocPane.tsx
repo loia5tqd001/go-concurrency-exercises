@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { site, type Exercise, type ExerciseSummary } from "../data.ts";
 import { stripLeadingSpoiler } from "../markdown.ts";
 import { neighbours, type ExerciseScope } from "../recommended.ts";
@@ -28,7 +28,7 @@ export function DocPane({ summary, exercise, tab, scope, onScopeChange, status, 
   const nav = neighbours(site.exercises, id, scope);
   const showSolution = revealed || status === "passed";
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     bodyRef.current?.scrollTo(0, 0);
   }, [id, tab]);
 

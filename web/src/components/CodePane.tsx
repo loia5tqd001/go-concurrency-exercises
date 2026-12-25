@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import type * as Monaco from "monaco-editor/editor";
 import { ConsoleModel, type ConsoleAction } from "../console.ts";
 import { modKey, packageDir, site, type Exercise, type ExerciseSummary } from "../data.ts";
 import { leadingHeader } from "../goFolding.ts";
-import { monaco, monoFont } from "../monaco.ts";
+import { highlightGoHTML } from "../goHighlight.ts";
+import { getLoadedMonaco, loadMonaco, monoFont, type Monaco as MonacoModule } from "../monacoLoader.ts";
 import { neighbours, type ExerciseScope } from "../recommended.ts";
 import { goClient, runBinary, useToolchain, type RunHandle } from "../runner/client.ts";
 import { benchArgv, testArgv, type BuildMode, type BuildRequest, type SourceFile } from "../runner/toolchain.ts";
@@ -46,9 +48,13 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
 
   const hostRef = useRef<HTMLDivElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const models = useRef(new Map<string, monaco.editor.ITextModel>()).current;
-  const viewStates = useRef(new Map<string, monaco.editor.ICodeEditorViewState | null>()).current;
+  const [monacoMod, setMonacoMod] = useState<MonacoModule | null>(() => getLoadedMonaco());
+  const monacoRef = useRef<MonacoModule | null>(monacoMod);
+  monacoRef.current = monacoMod;
+  const [monacoReady, setMonacoReady] = useState(false);
+  const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const models = useRef(new Map<string, Monaco.editor.ITextModel>()).current;
+  const viewStates = useRef(new Map<string, Monaco.editor.ICodeEditorViewState | null>()).current;
   const runRef = useRef<RunHandle | null>(null);
   const busyRef = useRef<Busy>(null);
   const consoleModel = useMemo(() => new ConsoleModel(), []);
@@ -84,6 +90,13 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
     openDoor({ exercise: id, scene: link.scene, step: 0 });
   };
 
+  const initialSaved = useMemo(() => loadCode(id), [id]);
+  const hasShareHash = useMemo(() => hasSharedCodeHash(location.hash), []);
+  const mainCodeRef = useRef<string>(initialSaved ? initialSaved.code : scaffold);
+  const [mainPreview, setMainPreview] = useState<string>(mainCodeRef.current);
+  const [sharePending, setSharePending] = useState(hasShareHash);
+  const lastDiagnosticsRef = useRef<string>("");
+  const pendingRevealRef = useRef<{ name: string; line?: number; col?: number } | null>(null);
   const [active, setActive] = useState("main.go");
   const [busy, setBusyState] = useState<Busy>(null);
   const [tests, setTests] = useState<Record<string, TestState>>({});
@@ -93,10 +106,9 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   const [sharedBanner, setSharedBanner] = useState(false);
   const [shareLabel, setShareLabel] = useState("Share");
   const viewingSharedRef = useRef(false);
-  const [stale, setStale] = useState(() => {
-    const saved = loadCode(id);
-    return !!saved && saved.base !== hash(scaffold) && saved.code !== scaffold;
-  });
+  const [stale, setStale] = useState(
+    () => !!initialSaved && initialSaved.base !== hash(scaffold) && initialSaved.code !== scaffold,
+  );
 
   const setBusy = (b: Busy) => {
     busyRef.current = b;
@@ -104,7 +116,10 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   };
 
   const sources = (): SourceFile[] =>
-    files.map((f) => ({ name: f.name, content: models.get(f.name)?.getValue() ?? f.content }));
+    files.map((f) => ({
+      name: f.name,
+      content: models.get(f.name)?.getValue() ?? (f.name === "main.go" ? mainCodeRef.current : f.content),
+    }));
 
   const request = (mode: BuildMode): BuildRequest => ({
     mode,
@@ -116,25 +131,33 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   });
 
   const applyDiagnostics = (output: string) => {
-    const byFile = new Map<string, monaco.editor.IMarkerData[]>();
-    let last: monaco.editor.IMarkerData | undefined;
+    lastDiagnosticsRef.current = output;
+    const m = monacoRef.current;
+    const byFile = new Map<string, Monaco.editor.IMarkerData[]>();
+    const errSet = new Set<string>();
+    let last: Monaco.editor.IMarkerData | undefined;
     for (const line of output.split("\n")) {
-      const m = diagnosticRe.exec(line);
-      if (m && models.has(m[1])) {
-        const model = models.get(m[1])!;
-        const lineNumber = Math.min(Number(m[2]), model.getLineCount());
-        const column = Number(m[3]);
-        const word = model.getWordAtPosition({ lineNumber, column });
-        last = {
-          severity: monaco.MarkerSeverity.Error,
-          message: m[4],
-          startLineNumber: lineNumber,
-          startColumn: column,
-          endLineNumber: lineNumber,
-          endColumn: word ? word.endColumn : column + 1,
-          source: "go build",
-        };
-        byFile.set(m[1], [...(byFile.get(m[1]) ?? []), last]);
+      const match = diagnosticRe.exec(line);
+      if (match && fileNames.has(match[1])) {
+        errSet.add(match[1]);
+        const model = models.get(match[1]);
+        if (m && model) {
+          const lineNumber = Math.min(Number(match[2]), model.getLineCount());
+          const column = Number(match[3]);
+          const word = model.getWordAtPosition({ lineNumber, column });
+          last = {
+            severity: m.MarkerSeverity.Error,
+            message: match[4],
+            startLineNumber: lineNumber,
+            startColumn: column,
+            endLineNumber: lineNumber,
+            endColumn: word ? word.endColumn : column + 1,
+            source: "go build",
+          };
+          byFile.set(match[1], [...(byFile.get(match[1]) ?? []), last]);
+        } else {
+          last = undefined;
+        }
       } else if (last && line.startsWith("\t")) {
         // "have (...)" / "want (...)" continuation lines.
         last.message += "\n" + line.trim();
@@ -142,8 +165,10 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         last = undefined;
       }
     }
-    for (const [name, model] of models) monaco.editor.setModelMarkers(model, "go", byFile.get(name) ?? []);
-    setErrorFiles(new Set(byFile.keys()));
+    if (m) {
+      for (const [name, model] of models) m.editor.setModelMarkers(model, "go", byFile.get(name) ?? []);
+    }
+    setErrorFiles(errSet);
   };
 
   // ---- live diagnostics: type-check the package shortly after each edit ----
@@ -171,9 +196,13 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
 
   // ---- actions ----
   const switchTo: OpenFile = (name, line, col) => {
+    setActive(name);
     const editor = editorRef.current;
     const model = models.get(name);
-    if (!editor || !model) return;
+    if (!editor || !model) {
+      pendingRevealRef.current = { name, line, col };
+      return;
+    }
     const current = editor.getModel();
     if (current !== model) {
       const prev = [...models].find(([, m]) => m === current)?.[0];
@@ -182,7 +211,6 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
       const vs = viewStates.get(name);
       if (vs) editor.restoreViewState(vs);
       editor.updateOptions({ readOnly: !files.find((f) => f.name === name)?.editable });
-      setActive(name);
     }
     if (line) {
       editor.revealLineInCenter(line);
@@ -378,7 +406,10 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   };
 
   const replaceMain = (text: string) => {
-    const model = models.get("main.go")!;
+    mainCodeRef.current = text;
+    setMainPreview(text);
+    const model = models.get("main.go");
+    if (!model) return;
     // An edit instead of setValue keeps the reset undoable.
     model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
     model.pushStackElement();
@@ -395,15 +426,15 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   };
 
   const keepMine = () => {
-    saveCode(id, models.get("main.go")!.getValue(), scaffold);
+    const text = models.get("main.go")?.getValue() ?? mainCodeRef.current;
+    saveCode(id, text, scaffold);
     setStale(false);
   };
 
   const shareCode = async () => {
-    const model = models.get("main.go");
-    if (!model) return;
+    const text = models.get("main.go")?.getValue() ?? mainCodeRef.current;
     try {
-      const hashPart = await encodeSharedCode(model.getValue());
+      const hashPart = await encodeSharedCode(text);
       const url = `${location.origin}/${id}${hashPart}`;
       history.replaceState(null, "", `/${id}${hashPart}`);
       await navigator.clipboard?.writeText(url);
@@ -416,11 +447,10 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   };
 
   const keepShared = () => {
-    const model = models.get("main.go");
-    if (!model) return;
+    const text = models.get("main.go")?.getValue() ?? mainCodeRef.current;
     viewingSharedRef.current = false;
     setSharedBanner(false);
-    saveCode(id, model.getValue(), scaffold);
+    saveCode(id, text, scaffold);
     history.replaceState(null, "", location.pathname);
   };
 
@@ -437,14 +467,49 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   const actions = useRef({ runTests, runMain, format, stop });
   actions.current = { runTests, runMain, format, stop };
 
+  // ---- load Monaco lazily on cold exercise visits ----
+  useEffect(() => {
+    if (monacoMod !== null) return undefined;
+    let live = true;
+    loadMonaco().then(
+      (mod) => {
+        if (live) setMonacoMod(mod);
+      },
+      () => {
+        // Preview remains readable if the editor chunk fails to load.
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [monacoMod]);
+
+  // Global shortcuts work even before Monaco finishes downloading.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || hostRef.current?.contains(e.target as Node)) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (e.shiftKey) actions.current.runMain();
+        else actions.current.runTests();
+      } else if (e.key === "s") {
+        e.preventDefault();
+        actions.current.format();
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+
   // ---- editor lifecycle ----
   useLayoutEffect(() => {
-    const saved = loadCode(id);
+    if (!monacoMod || !hostRef.current) return undefined;
+    monacoRef.current = monacoMod;
     for (const f of files) {
-      const content = f.name === "main.go" && saved ? saved.code : f.content;
-      models.set(f.name, monaco.editor.createModel(content, "go", monaco.Uri.file(`${dir}/${f.name}`)));
+      const content = f.name === "main.go" ? mainCodeRef.current : f.content;
+      models.set(f.name, monacoMod.editor.createModel(content, "go", monacoMod.Uri.file(`${dir}/${f.name}`)));
     }
-    const editor = monaco.editor.create(hostRef.current!, {
+    const editor = monacoMod.editor.create(hostRef.current, {
       model: models.get("main.go"),
       automaticLayout: true,
       fontFamily: monoFont,
@@ -462,23 +527,46 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
     });
     editorRef.current = editor;
 
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => actions.current.runTests());
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => actions.current.runMain());
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => actions.current.format());
+    editor.addCommand(monacoMod.KeyMod.CtrlCmd | monacoMod.KeyCode.Enter, () => actions.current.runTests());
+    editor.addCommand(monacoMod.KeyMod.CtrlCmd | monacoMod.KeyMod.Shift | monacoMod.KeyCode.Enter, () => actions.current.runMain());
+    editor.addCommand(monacoMod.KeyMod.CtrlCmd | monacoMod.KeyCode.KeyS, () => actions.current.format());
 
     const main = models.get("main.go")!;
-    const header = !saved ? leadingHeader(main.getValue()) : null;
+    const header = !initialSaved && !viewingSharedRef.current && !hasShareHash ? leadingHeader(main.getValue()) : null;
     if (header !== null) {
-      const contrib = editor.getContribution("editor.contrib.folding") as {
-        getFoldingModel?: () => Promise<unknown>;
-      } | null;
-      void Promise.resolve(contrib?.getFoldingModel?.()).then(() => {
-        if (editorRef.current !== editor || editor.getModel() !== main) return;
-        editor.trigger("init", "editor.fold", { selectionLines: [header.start - 1] });
-      });
+      const state = editor.saveViewState();
+      if (state) {
+        state.contributionsState["editor.contrib.folding"] = {
+          collapsedRegions: [{ startLineNumber: header.start, endLineNumber: header.end, isCollapsed: true }],
+          lineCount: main.getLineCount(),
+          provider: "syntax",
+        };
+        editor.restoreViewState(state);
+      }
     }
+
+    if (pendingRevealRef.current) {
+      const { name, line, col } = pendingRevealRef.current;
+      pendingRevealRef.current = null;
+      const targetModel = models.get(name);
+      if (targetModel && targetModel !== main) {
+        viewStates.set("main.go", editor.saveViewState());
+        editor.setModel(targetModel);
+        editor.updateOptions({ readOnly: !files.find((f) => f.name === name)?.editable });
+        setActive(name);
+      }
+      if (line) {
+        editor.revealLineInCenter(line);
+        editor.setPosition({ lineNumber: line, column: col ?? 1 });
+      }
+    }
+
+    if (lastDiagnosticsRef.current) applyDiagnostics(lastDiagnosticsRef.current);
+    setMonacoReady(true);
+
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     const sub = main.onDidChangeContent(() => {
+      mainCodeRef.current = main.getValue();
       if (statusRef.current !== null) {
         statusRef.current = null;
         onStatusRef.current(null);
@@ -493,22 +581,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
       check.timer = setTimeout(runCheck, 500);
     });
 
-    // The same shortcuts when focus is outside the editor.
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || hostRef.current?.contains(e.target as Node)) return;
-      if (e.key === "Enter") {
-        e.preventDefault();
-        if (e.shiftKey) actions.current.runMain();
-        else actions.current.runTests();
-      } else if (e.key === "s") {
-        e.preventDefault();
-        actions.current.format();
-      }
-    };
-    addEventListener("keydown", onKey);
-
     return () => {
-      removeEventListener("keydown", onKey);
       if (saveTimer !== undefined && !viewingSharedRef.current) saveCode(id, main.getValue(), scaffold);
       clearTimeout(check.timer);
       sub.dispose();
@@ -517,23 +590,34 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
       for (const m of models.values()) m.dispose();
       models.clear();
       editorRef.current = null;
+      setMonacoReady(false);
     };
-  }, []);
+  }, [monacoMod]);
 
   // Decode a #code=... link into the editor without overwriting localStorage.
   useEffect(() => {
-    if (!hasSharedCodeHash(location.hash)) return;
+    if (!hasShareHash) return;
     let live = true;
-    decodeSharedCode(location.hash).then((decoded) => {
-      if (!live || decoded === null) return;
-      const model = models.get("main.go");
-      if (!model) return;
-      viewingSharedRef.current = true;
-      setSharedBanner(true);
-      setStale(false);
-      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: decoded }], () => null);
-      model.pushStackElement();
-    });
+    decodeSharedCode(location.hash).then(
+      (decoded) => {
+        if (!live) return;
+        setSharePending(false);
+        if (decoded === null) return;
+        mainCodeRef.current = decoded;
+        setMainPreview(decoded);
+        viewingSharedRef.current = true;
+        setSharedBanner(true);
+        setStale(false);
+        const model = models.get("main.go");
+        if (model) {
+          model.pushEditOperations([], [{ range: model.getFullModelRange(), text: decoded }], () => null);
+          model.pushStackElement();
+        }
+      },
+      () => {
+        if (live) setSharePending(false);
+      },
+    );
     return () => {
       live = false;
     };
@@ -640,7 +724,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
           <button
             className="btn ghost"
             onClick={format}
-            disabled={!!busy || toolchain.phase === "error"}
+            disabled={!monacoReady || !!busy || toolchain.phase === "error"}
             aria-label="Format main.go"
             title={`Format main.go with gofmt (${modKey}+S)`}
           >
@@ -679,13 +763,15 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
       )}
 
       <div className="split-y" ref={splitRef} style={{ "--editor-frac": `${paneFraction("editor-frac", 0.62) * 100}%` } as CSSProperties}>
-        <div
-          className="editor-host"
-          id="code-editor"
-          role="tabpanel"
-          aria-labelledby={`file-tab-${active}`}
-          ref={hostRef}
-        />
+        <div className="editor-host" id="code-editor" role="tabpanel" aria-labelledby={`file-tab-${active}`}>
+          <div className="editor-mount" ref={hostRef} />
+          {!monacoReady && !sharePending && (
+            <EditorPreview
+              content={active === "main.go" ? mainPreview : (files.find((f) => f.name === active)?.content ?? "")}
+              foldHeader={active === "main.go" && !initialSaved && !sharedBanner}
+            />
+          )}
+        </div>
         <Splitter axis="y" target={splitRef} cssVar="--editor-frac" prefKey="editor-frac" min={0.15} max={0.85} />
         <div className="console">
           <div className="console-toolbar">
@@ -820,5 +906,35 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         </div>
       </div>
     </section>
+  );
+}
+
+function EditorPreview({ content, foldHeader }: { content: string; foldHeader: boolean }) {
+  const rows = useMemo(() => {
+    const lines = content.split(/\r?\n/);
+    const header = foldHeader ? leadingHeader(content) : null;
+    const out: { num: number; html: string; folded: boolean }[] = [];
+    for (let i = 0; i < lines.length && out.length < 60; i++) {
+      const num = i + 1;
+      if (header !== null && num > header.start && num <= header.end) continue;
+      const isFolded = header !== null && num === header.start;
+      out.push({ num, html: highlightGoHTML(lines[i]!), folded: isFolded });
+    }
+    return out;
+  }, [content, foldHeader]);
+
+  return (
+    <pre className="editor-preview" aria-hidden="true">
+      {rows.map((row) => (
+        <div key={row.num} className={`ep-line${row.folded ? " is-folded" : ""}`}>
+          <span className="ep-num">{row.num}</span>
+          <span className="ep-fold">{row.folded ? "›" : ""}</span>
+          <span className="ep-code">
+            <span dangerouslySetInnerHTML={{ __html: row.html || " " }} />
+            {row.folded && <span className="ep-ellipsis"> …</span>}
+          </span>
+        </div>
+      ))}
+    </pre>
   );
 }

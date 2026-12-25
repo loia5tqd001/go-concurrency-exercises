@@ -3,6 +3,7 @@
 
 import { useMemo, useState } from "react";
 import { prefetchExercise, site } from "../data.ts";
+import { preloadMonaco } from "../monacoLoader.ts";
 import { onLinkClick } from "../router.ts";
 import type { Status } from "../storage.ts";
 import { hasViz } from "../viz/registry.ts";
@@ -144,6 +145,7 @@ export function ExerciseExplorer({ statuses }: Props) {
                       prefetchExercise(ex);
                       prefetchViz(ex.id);
                     }}
+                    onPointerDown={() => preloadMonaco()}
                     onFocus={() => {
                       prefetchExercise(ex);
                       prefetchViz(ex.id);

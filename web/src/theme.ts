@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { monaco } from "./monaco.ts";
 import { loadPref, savePref } from "./storage.ts";
 
 export type ThemePref = "system" | "light" | "dark";
@@ -23,7 +22,6 @@ function apply(pref: ThemePref): void {
   currentEffective = effective(pref);
   if (pref === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = pref;
-  monaco.editor.setTheme(currentEffective === "dark" ? "vs-dark" : "vs");
   for (const fn of listeners) fn();
 }
 
