@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { Toolchain, runBinary, testArgv, type SourceFile } from "../src/runner/toolchain.ts";
+import { Toolchain, benchArgv, runBinary, testArgv, type SourceFile } from "../src/runner/toolchain.ts";
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (name: string) => {
@@ -64,6 +64,20 @@ const check = (ok: boolean, what: string, detail = "") => {
 
   const f = await toolchain.format("package main\nfunc  main( ) {\nx:=1\n_ = x}\n");
   check(f.output === "package main\n\nfunc main() {\n\tx := 1\n\t_ = x\n}\n", "gofmt formats", JSON.stringify(f));
+
+  {
+    const benchFiles = [
+      { name: "main.go", content: `package main\nfunc add(a, b int) int { return a + b }\n` },
+      { name: "bench_test.go", content: `package main\nimport "testing"\nfunc BenchmarkAdd(b *testing.B) { for i := 0; i < b.N; i++ { _ = add(i, 1) } }\n` },
+    ];
+    const testMain = `package main\nimport ("os"; "testing"; "testing/internal/testdeps"; _test "probe")\nvar benchmarks = []testing.InternalBenchmark{{"BenchmarkAdd", _test.BenchmarkAdd}}\nfunc init() { testdeps.ImportPath = "probe" }\nfunc main() { os.Exit(testing.MainStart(testdeps.TestDeps{}, nil, benchmarks, nil, nil).Run()) }\n`;
+    const bres = await toolchain.build({ mode: "test", importPath: "probe", dir, lang: index.lang, files: benchFiles, testMain });
+    let bout = "";
+    const bcode = bres.binary
+      ? await runBinary(bres.binary, { argv: benchArgv("probe"), dir, files: benchFiles, onOutput: (_, b) => (bout += new TextDecoder().decode(b)) })
+      : -1;
+    check(bres.ok && bcode === 0 && bout.includes("ns/op") && bout.includes("B/op"), "benchmarks run in WASM with -benchmem", bout);
+  }
 }
 
 for (const ex of index.exercises) {

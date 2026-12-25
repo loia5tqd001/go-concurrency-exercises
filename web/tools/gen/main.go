@@ -63,23 +63,25 @@ type File struct {
 
 // Exercise is the lazily fetched per-exercise payload.
 type Exercise struct {
-	ID       string   `json:"id"`
-	Readme   string   `json:"readme"`
-	Solution string   `json:"solution"`
-	Files    []File   `json:"files"`
-	TestMain string   `json:"testMain"`
-	Tests    []string `json:"tests"`
+	ID         string   `json:"id"`
+	Readme     string   `json:"readme"`
+	Solution   string   `json:"solution"`
+	Files      []File   `json:"files"`
+	TestMain   string   `json:"testMain"`
+	Tests      []string `json:"tests"`
+	Benchmarks []string `json:"benchmarks,omitempty"`
 }
 
 // Summary is what the sidebar needs before any exercise is opened.
 type Summary struct {
-	ID         string   `json:"id"`
-	Number     string   `json:"number"`
-	Title      string   `json:"title"`
-	Difficulty string   `json:"difficulty"`
-	Topics     []string `json:"topics"`
-	ImportPath string   `json:"importPath"`
-	Data       string   `json:"data"`
+	ID            string   `json:"id"`
+	Number        string   `json:"number"`
+	Title         string   `json:"title"`
+	Difficulty    string   `json:"difficulty"`
+	Topics        []string `json:"topics"`
+	ImportPath    string   `json:"importPath"`
+	Data          string   `json:"data"`
+	HasBenchmarks bool     `json:"hasBenchmarks,omitempty"`
 	// Unsupported explains why the tests cannot run in a browser; empty
 	// when they can.
 	Unsupported string `json:"unsupported,omitempty"`
@@ -282,6 +284,8 @@ func buildExercise(id string, files map[string]string, module string, imports ma
 		}
 		ex.TestMain = string(out)
 		ex.Tests = tests.Tests
+		ex.Benchmarks = tests.Benchmarks
+		sum.HasBenchmarks = len(tests.Benchmarks) > 0
 	}
 	return ex, sum, nil
 }

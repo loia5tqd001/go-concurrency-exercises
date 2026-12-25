@@ -11,6 +11,10 @@ export function testArgv(id: string, only?: string): string[] {
   return argv;
 }
 
+export function benchArgv(id: string): string[] {
+  return [`${id}.test`, "-test.paniconexit0", "-test.run=^$", "-test.bench=.", "-test.benchmem=true", "-test.benchtime=200ms"];
+}
+
 export interface SourceFile {
   name: string;
   content: string;

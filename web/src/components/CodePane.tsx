@@ -5,7 +5,7 @@ import { leadingHeader } from "../goFolding.ts";
 import { monaco, monoFont } from "../monaco.ts";
 import { neighbours, type ExerciseScope } from "../recommended.ts";
 import { goClient, runBinary, useToolchain, type RunHandle } from "../runner/client.ts";
-import { testArgv, type BuildMode, type BuildRequest, type SourceFile } from "../runner/toolchain.ts";
+import { benchArgv, testArgv, type BuildMode, type BuildRequest, type SourceFile } from "../runner/toolchain.ts";
 import { clearCode, hash, loadCode, saveCode, type Status } from "../storage.ts";
 import { navigate, routePath } from "../router.ts";
 import { openDoor, specTestNames, todaySceneId } from "../viz/doorIntent.ts";
@@ -252,6 +252,34 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
     }
   };
 
+  const runBenchmarks = async () => {
+    if (busyRef.current || summary.unsupported) return;
+    setBusy("test");
+    consoleModel.clear();
+    consoleModel.command(`go test -run '^$' -bench . -benchmem -benchtime 200ms ./${id}`);
+    try {
+      const req = request("test");
+      const res = await goClient().build(req);
+      applyDiagnostics(res.ok ? "" : res.output);
+      if (!res.ok || !res.binary) {
+        consoleModel.write(res.output, 2);
+        consoleModel.note(`FAIL\t${summary.importPath} [build failed]`, "fail");
+        return;
+      }
+      const handle = runBinary(res.binary, { argv: benchArgv(id), dir, files: req.files }, (text, fd) => consoleModel.write(text, fd));
+      runRef.current = handle;
+      const code = await handle.exited;
+      runRef.current = null;
+      if (code === "stopped") consoleModel.note("stopped", "fail");
+      else if (code === 0) consoleModel.note("Benchmarks run on 1 browser thread (GOMAXPROCS=1). Run locally for multi-core scaling.", "dim");
+      else consoleModel.note(`FAIL\t${summary.importPath} (exit ${code})`, "fail");
+    } catch (err) {
+      consoleModel.note(String(err), "fail");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const runMain = async () => {
     if (busyRef.current) return;
     setBusy("run");
@@ -481,6 +509,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         ? "Go failed to load"
         : null;
   const testNames = exercise.tests ?? [];
+  const benchNames = exercise.benchmarks ?? [];
 
   return (
     <section className="code-pane" aria-label="Code">
@@ -612,7 +641,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
               Clear
             </button>
           </div>
-          {testNames.length > 0 && !summary.unsupported && (
+          {(testNames.length > 0 || benchNames.length > 0) && !summary.unsupported && (
             <div className="test-strip" aria-label="Tests">
               {testNames.map((t) => (
                 <button
@@ -626,6 +655,17 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
                   {t.replace(/^Test/, "")}
                 </button>
               ))}
+              {benchNames.length > 0 && (
+                <button
+                  className="chip bench"
+                  onClick={runBenchmarks}
+                  disabled={!!busy || toolchain.phase === "error"}
+                  title={`Run ${benchNames.length} benchmark(s) with -benchmem`}
+                >
+                  <PlayIcon width={11} height={11} />
+                  Bench ({benchNames.length})
+                </button>
+              )}
             </div>
           )}
           <div className="console-output" ref={consoleModel.attach} role="log" onClick={(e) => consoleModel.handleClick(e.target)} />

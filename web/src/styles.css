@@ -1166,6 +1166,15 @@ a:focus-visible {
   border-color: color-mix(in srgb, var(--fail) 50%, transparent);
   color: var(--fail);
 }
+.chip.bench {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.chip.bench:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 @keyframes pulse {
   50% {
     opacity: 0.25;

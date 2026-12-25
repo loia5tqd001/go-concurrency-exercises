@@ -8,6 +8,7 @@ export interface ExerciseSummary {
   topics: string[] | null;
   importPath: string;
   data: string;
+  hasBenchmarks?: boolean;
   unsupported?: string;
 }
 
@@ -25,6 +26,7 @@ export interface Exercise {
   files: ExerciseFile[];
   testMain: string;
   tests: string[] | null;
+  benchmarks?: string[] | null;
 }
 
 export interface Site {
