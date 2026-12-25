@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { linesFromAttr, renderMarkdown, wrapCodeLines, type DocContext } from "../markdown.ts";
 import { monaco } from "../monaco.ts";
 import { navigate } from "../router.ts";
-import { onThemeChange } from "../theme.ts";
+import { getEffectiveTheme, onThemeChange } from "../theme.ts";
 import type { SceneDef, VizSpec } from "../viz/engine/model.ts";
 import { GOAL_IN_PROBLEM, VizDoor } from "../viz/VizDoor.tsx";
 import { Player } from "../viz/view/Player.tsx";
@@ -31,6 +31,17 @@ interface DoorLayout {
 }
 
 const NO_DOORS: DoorLayout = { slots: [], stale: [], missing: [] };
+
+const MAX_COLOR_CACHE = 400;
+const colorizeCache = new Map<string, string>();
+
+function setCachedColor(key: string, value: string): void {
+  if (colorizeCache.size >= MAX_COLOR_CACHE) {
+    const oldest = colorizeCache.keys().next().value;
+    if (oldest !== undefined) colorizeCache.delete(oldest);
+  }
+  colorizeCache.set(key, value);
+}
 
 type ProblemTier = "today" | "goal";
 
@@ -122,33 +133,56 @@ export function Markdown({ src, ctx, onOpenFile, spec = null }: Props) {
     };
   }, [html, spec]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Highlight Go blocks with the editor's own tokenizer, so code in the
-    // docs looks exactly like code in the editor. The output's classes
-    // belong to the current theme, so it is redone on every theme change.
+    // docs looks exactly like code in the editor. Cached hits and non-Go
+    // line banding apply before paint to avoid flashes on tab switches.
     let live = true;
+    let gen = 0;
+    const root = ref.current;
+    if (root === null) return undefined;
     // The copy button reads the fence as written, before colorize or banding
     // rewrites the markup.
-    for (const code of ref.current?.querySelectorAll<HTMLElement>("pre.md-code > code") ?? []) {
+    for (const code of root.querySelectorAll<HTMLElement>("pre.md-code > code")) {
       code.dataset.src ??= code.textContent ?? "";
     }
-    // A fence that names lines is rebuilt as one block per line, so the named
-    // lines can be banded. For Go that has to happen after colorize, which
-    // replaces the whole markup.
-    const paint = (code: HTMLElement, html: string) => {
+    const paint = (code: HTMLElement, text: string): string => {
       const hl = linesFromAttr(code.dataset.hl);
-      code.innerHTML = hl.size ? wrapCodeLines(html, hl) : html;
+      return hl.size ? wrapCodeLines(text, hl) : text;
     };
     const colorize = () => {
-      for (const code of ref.current?.querySelectorAll<HTMLElement>('code[data-lang="go"]') ?? []) {
-        monaco.editor.colorize(code.dataset.src ?? "", "go", { tabSize: 4 }).then((out) => {
-          if (live) paint(code, out);
+      const myGen = ++gen;
+      const theme = getEffectiveTheme();
+      for (const code of root.querySelectorAll<HTMLElement>('code[data-lang="go"]')) {
+        const src = code.dataset.src ?? "";
+        const hlAttr = code.dataset.hl ?? "";
+        const cacheKey = `${theme}\0${hlAttr}\0${src}`;
+        const cached = colorizeCache.get(cacheKey);
+        if (cached !== undefined) {
+          code.innerHTML = cached;
+          continue;
+        }
+        const hl = linesFromAttr(code.dataset.hl);
+        if (hl.size && !code.dataset.banded) {
+          code.innerHTML = wrapCodeLines(code.innerHTML, hl);
+          code.dataset.banded = "1";
+        }
+        monaco.editor.colorize(src, "go", { tabSize: 4 }).then((out) => {
+          const painted = paint(code, out);
+          setCachedColor(cacheKey, painted);
+          if (live && myGen === gen) {
+            code.innerHTML = painted;
+            code.dataset.banded = hl.size ? "1" : "";
+          }
         });
       }
     };
     // Other languages are not colorized, so their markup is already final.
-    for (const code of ref.current?.querySelectorAll<HTMLElement>('code[data-hl]:not([data-lang="go"])') ?? []) {
-      paint(code, code.innerHTML);
+    for (const code of root.querySelectorAll<HTMLElement>('code[data-hl]:not([data-lang="go"])')) {
+      if (!code.dataset.banded) {
+        code.innerHTML = paint(code, code.innerHTML);
+        code.dataset.banded = "1";
+      }
     }
     colorize();
     const unsubscribe = onThemeChange(colorize);

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { site } from "../data.ts";
+import { prefetchExercise, site } from "../data.ts";
 import { recommendedExercises, type ExerciseScope } from "../recommended.ts";
 import { onLinkClick } from "../router.ts";
 import type { Status } from "../storage.ts";
 import { hasViz } from "../viz/registry.ts";
+import { prefetchViz } from "../viz/useVizSpec.ts";
 import { CheckIcon, CrossIcon, VisualisationIcon } from "./icons.tsx";
 
 interface Props {
@@ -119,6 +120,14 @@ export function Sidebar({ current, scope, onScopeChange, statuses, open, modal, 
               className={e.id === current ? "active" : undefined}
               aria-current={e.id === current ? "page" : undefined}
               title={`${e.title}\n${e.difficulty} · ${(e.topics ?? []).join(", ")}${statuses[e.id] ? `\n${statuses[e.id]}` : ""}${hasViz(e.id) ? "\nHas an animation" : ""}${e.unsupported ? "\nTests need Go on your computer" : ""}`}
+              onPointerEnter={() => {
+                prefetchExercise(e);
+                prefetchViz(e.id);
+              }}
+              onFocus={() => {
+                prefetchExercise(e);
+                prefetchViz(e.id);
+              }}
               onClick={(ev) => {
                 onLinkClick(ev);
                 onClose();

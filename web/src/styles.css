@@ -1,6 +1,7 @@
 :root {
   --bg: #f5f6f8;
   --bg-elev: #ffffff;
+  --editor-bg: #ffffff;
   --bg-sunken: #eff1f4;
   --bg-hover: #e8ebef;
   --fg: #1f2328;
@@ -45,6 +46,7 @@
   :root:not([data-theme="light"]) {
     --bg: #111317;
     --bg-elev: #17191e;
+    --editor-bg: #1e1e1e;
     --bg-sunken: #1e1e1e;
     --bg-hover: #23272e;
     --fg: #e4e7eb;
@@ -86,6 +88,7 @@
 :root[data-theme="dark"] {
   --bg: #111317;
   --bg-elev: #17191e;
+  --editor-bg: #1e1e1e;
   --bg-sunken: #1e1e1e;
   --bg-hover: #23272e;
   --fg: #e4e7eb;
@@ -278,7 +281,9 @@ a:focus-visible {
 .repo-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-width: 68px;
   height: 30px;
   padding: 0 11px 0 10px;
   border: 1px solid var(--border);
@@ -355,16 +360,25 @@ a:focus-visible {
   .body.nav-collapsed .sidebar {
     display: none;
   }
+  .toolbar-actions .share-btn {
+    min-width: 86px;
+    justify-content: center;
+  }
 }
 
 .tc-status {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 7px;
   margin-right: 6px;
   color: var(--fg-muted);
   font: 12px var(--mono);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.tc-status.loading {
+  min-width: 136px;
 }
 .tc-status .dot {
   width: 8px;
@@ -549,6 +563,7 @@ a:focus-visible {
   margin: 0;
   padding: 0 6px 10px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   list-style: none;
 }
 .ex-list a {
@@ -731,14 +746,16 @@ a:focus-visible {
 
 .doc-tabs {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 4px;
+  height: 42px;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
-  min-height: 41px;
 }
 .doc-tabs a {
-  padding: 10px 8px 9px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
   border-bottom: 2px solid transparent;
   color: var(--fg-muted);
   font-weight: 550;
@@ -752,6 +769,7 @@ a:focus-visible {
 .badge {
   display: inline-flex;
   align-items: center;
+  align-self: center;
   gap: 4px;
   padding: 1px 8px;
   border-radius: 999px;
@@ -786,6 +804,7 @@ a:focus-visible {
   flex: 1;
   padding: 16px 22px 28px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .topics {
@@ -1019,7 +1038,7 @@ a:focus-visible {
   display: flex;
   align-items: stretch;
   gap: 8px;
-  min-height: 41px;
+  height: 42px;
   padding: 0 8px 0 4px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elev);
@@ -1097,6 +1116,7 @@ a:focus-visible {
 .editor-host {
   min-height: 0;
   min-width: 0;
+  background: var(--editor-bg);
 }
 
 .console {
@@ -1109,10 +1129,17 @@ a:focus-visible {
 .console-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
+  height: 43px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elev);
+}
+.console-toolbar .run-primary {
+  min-width: 138px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .test-strip {
@@ -1142,6 +1169,14 @@ a:focus-visible {
 }
 .chip:disabled {
   cursor: default;
+}
+.chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 12px;
+  height: 12px;
 }
 .chip-dot {
   width: 6px;
@@ -1242,6 +1277,7 @@ a:focus-visible {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 6px 8px;
 }
 .trace-svg {
@@ -1340,6 +1376,13 @@ a:focus-visible {
   background: var(--viz-bad-fill);
   border-color: var(--fail);
 }
+.trace-detail {
+  min-height: 18px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .trace-loc {
   border: 0;
   background: transparent;
@@ -1360,6 +1403,7 @@ a:focus-visible {
   min-height: 0;
   padding: 8px 12px 14px;
   overflow: auto;
+  scrollbar-gutter: stable;
   font: 12.5px/1.5 var(--mono);
 }
 .ln {
@@ -1427,6 +1471,7 @@ a:focus-visible {
 .home {
   flex: 1;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .home-inner {
   max-width: 1120px;
@@ -1444,7 +1489,7 @@ a:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
   gap: 24px;
-  align-items: center;
+  align-items: start;
 }
 .hero-kicker {
   display: inline-block;
@@ -1553,8 +1598,8 @@ a:focus-visible {
   color: var(--pass);
 }
 .hero-demo-stage {
-  padding: 8px;
-  min-height: 220px;
+  padding: 0;
+  min-height: 0;
 }
 .hero-demo-loading {
   display: grid;
@@ -1565,13 +1610,21 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
+  flex-wrap: nowrap;
   padding: 7px 12px;
   border-top: 1px solid var(--border);
   background: var(--bg-elev);
 }
+.hero-demo-caption {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .hero-demo-foot a {
+  flex: none;
+  white-space: nowrap;
   text-decoration: none;
   font-weight: 600;
 }
@@ -1685,6 +1738,10 @@ a:focus-visible {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.explorer-right-filters .is-hidden {
+  visibility: hidden;
+  pointer-events: none;
 }
 .explorer-select {
   height: 28px;
@@ -1955,8 +2012,17 @@ a:focus-visible {
 /* Only a 320px phone is this narrow. The count is the point of the button, so
    it is the last thing to go, after the wordmark has already dropped. */
 @media (max-width: 420px) {
+  .repo-btn {
+    min-width: 0;
+  }
   .repo-btn .count {
     display: none;
+  }
+  .tc-status.loading {
+    min-width: 108px;
+  }
+  .tc-status .bar {
+    width: 44px;
   }
 }
 
@@ -2212,6 +2278,42 @@ a:focus-visible {
   gap: 8px;
   min-width: 0;
 }
+.sim.is-compact {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 10px 10px;
+  gap: 8px;
+}
+.sim.is-compact .sim-bar {
+  min-height: 56px;
+  align-content: flex-start;
+}
+.sim.is-compact .sim-stage {
+  height: 224px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0;
+}
+.sim.is-compact .sim-now {
+  min-height: 4.2em;
+}
+.sim.is-compact .sim-tests {
+  min-height: 22px;
+}
+.sim.is-compact .sim-meta {
+  min-height: 49px;
+  align-items: flex-start;
+  align-content: flex-start;
+}
+@media (max-width: 640px) {
+  .sim.is-compact .sim-stage {
+    height: auto;
+    min-height: 180px;
+  }
+}
 /* The large view floats over the page at its content's height, and scrolls
    when that is taller than the window. */
 .sim.is-expanded {
@@ -2296,7 +2398,7 @@ body.sim-lock {
 .sim-btn.sim-play {
   background: var(--accent);
   color: var(--accent-fg);
-  min-width: 96px;
+  min-width: 104px;
 }
 .sim-btn.sim-play:hover {
   background: var(--accent-hover);
@@ -2340,6 +2442,8 @@ body.sim-lock {
   font-variant-numeric: tabular-nums;
 }
 .sim-clock-t {
+  display: inline-block;
+  text-align: right;
   color: var(--fg);
   font-weight: 700;
 }
@@ -2694,6 +2798,7 @@ body.sim-lock {
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
+  min-height: 22px;
   font: 12px var(--mono);
 }
 .sim-muted {
@@ -2845,18 +2950,24 @@ body.sim-lock {
 }
 .sim-code summary {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px 10px;
   align-items: baseline;
   min-height: 32px;
   padding: 7px 12px;
   cursor: pointer;
+  overflow: hidden;
   font-size: 12.5px;
 }
 .sim-code-file {
+  flex: none;
   font: 700 12.5px var(--mono);
 }
 .sim-code-hint {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg-muted);
 }
 .sim-code-focus {

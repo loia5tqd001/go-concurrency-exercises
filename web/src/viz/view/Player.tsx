@@ -4,7 +4,7 @@
 // position along that run's timeline, so Step back, the scrubber, and a
 // replay all show the same schedule.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { MicroStep, Params, SceneDef, Value, VizSpec } from "../engine/model.ts";
 import { defaultParams, parseCode, resolveModel, runModel, runScene, valueText } from "../engine/sim.ts";
@@ -30,13 +30,15 @@ interface Props {
   scenes: readonly SceneDef[];
   // The door draws its own chips; the Solution block lets the player draw them.
   hideChips?: boolean;
+  compact?: boolean;
   autoplay?: boolean;
   onAtEnd?: (ended: boolean) => void;
 }
 
 const SPEEDS = [0.5, 1, 2] as const;
+const COMPACT_MAX_H = 220;
 
-export function Player({ spec, scenes, hideChips = false, autoplay = false, onAtEnd }: Props) {
+export function Player({ spec, scenes, hideChips = false, compact = false, autoplay = false, onAtEnd }: Props) {
   const reduce = useReducedMotion();
   const [sceneIndex, setSceneIndex] = useState(0);
   const scene = scenes[Math.min(sceneIndex, scenes.length - 1)]!;
@@ -53,9 +55,11 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false, onAt
 
   const [width, setWidth] = useState(0);
   const stageRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = stageRef.current;
     if (el === null) return undefined;
+    const sync = Math.floor(el.clientWidth);
+    if (sync > 0) setWidth((old) => (Math.abs(old - sync) >= 2 ? sync : old));
     const observer = new ResizeObserver(([entry]) => {
       const w = Math.floor(entry?.contentRect.width ?? 0);
       setWidth((old) => (Math.abs(old - w) >= 2 ? w : old));
@@ -63,7 +67,6 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false, onAt
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const lay = useMemo(() => (width > 0 ? layout(model, run.edges, width) : undefined), [model, run.edges, width]);
 
   // ---- playback -----------------------------------------------------------
 
@@ -192,6 +195,22 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false, onAt
   // ---- expand -----------------------------------------------------------
 
   const [expanded, setExpanded] = useState(false);
+  const isCompact = compact && !expanded;
+  const layoutW = isCompact && width >= 380 ? Math.max(width, 500) : width;
+  const lay = useMemo(() => {
+    if (width <= 0 || layoutW <= 0) return undefined;
+    const base = layout(model, run.edges, layoutW);
+    if (!isCompact) return base;
+    const maxScale = Math.min(base.scale, width / base.width, COMPACT_MAX_H / base.height);
+    return maxScale < base.scale ? { ...base, scale: maxScale } : base;
+  }, [model, run.edges, layoutW, isCompact, width]);
+  const hasIdle = useMemo(
+    () =>
+      Object.values(run.initial.g).some((view) => view.status === "idle") ||
+      timeline.beats.some((beat) => Object.values(beat.to.g).some((view) => view.status === "idle")),
+    [run, timeline],
+  );
+  const hasStdout = useMemo(() => run.world.printed.length > 0, [run]);
   const figRef = useRef<HTMLElement>(null);
   const expandRef = useRef<HTMLButtonElement>(null);
   // The figure leaves the page's flow while large; a spacer of its old height
@@ -308,7 +327,7 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false, onAt
     {expanded && <div className="sim-hold" aria-hidden="true" style={{ height: hold }} />}
     <figure
       ref={figRef}
-      className={`sim${expanded ? " is-expanded" : ""}`}
+      className={`sim${isCompact ? " is-compact" : ""}${expanded ? " is-expanded" : ""}`}
       aria-label={label}
       role={expanded ? "dialog" : undefined}
       aria-modal={expanded ? true : undefined}
@@ -387,7 +406,9 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false, onAt
         </div>
         {model.clock !== undefined && (
           <div className={`sim-clock${over ? " is-over" : ""}`} aria-hidden="true">
-            <span className="sim-clock-t">t {Math.round(t)} ms</span>
+            <span className="sim-clock-t" style={{ minWidth: `${String(Math.round(run.t)).length + 5}ch` }}>
+              t {Math.round(t)} ms
+            </span>
             {budget !== undefined && <span className="sim-clock-budget">{`${over ? ">" : "≤"} ${budget.label} ${budget.at} ms`}</span>}
           </div>
         )}
@@ -460,15 +481,19 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false, onAt
       </div>
 
       <div className="sim-below">
-        {printed.length > 0 && (
+        {hasStdout && (
           <div className="sim-stdout" aria-label="Output">
             <span className="sim-muted">stdout</span>
-            {printed.map((tok, i) =>
-              tok === undefined ? null : (
-                <span key={i} className={`sim-chipval tone-${tok.tone % 3}`}>
-                  {valueText(tok.v)}
-                </span>
-              ),
+            {printed.length === 0 ? (
+              <span className="sim-muted">—</span>
+            ) : (
+              printed.map((tok, i) =>
+                tok === undefined ? null : (
+                  <span key={i} className={`sim-chipval tone-${tok.tone % 3}`}>
+                    {valueText(tok.v)}
+                  </span>
+                ),
+              )
             )}
           </div>
         )}
@@ -497,26 +522,28 @@ export function Player({ spec, scenes, hideChips = false, autoplay = false, onAt
             })}
           </ul>
         )}
-        <p className="sim-insight">{inlineCode(model.insight)}</p>
+        {!isCompact && <p className="sim-insight">{inlineCode(model.insight)}</p>}
         <div className="sim-meta">
-          <Legend world={world} />
+          <Legend hasIdle={hasIdle} />
           {orderMayVary && <span className="sim-order-vary">order may vary</span>}
         </div>
       </div>
 
-      {lines.length > 0 && <CodePanel model={model} lines={lines} world={world} focus={focus} onFocus={onFocus} />}
+      {!isCompact && lines.length > 0 && <CodePanel model={model} lines={lines} world={world} focus={focus} onFocus={onFocus} />}
 
       {/* The list renders only while open: playback re-renders the player on
           every frame, and a closed list of a few hundred steps would cost
           that time for nothing. */}
-      <details className="sim-log" onToggle={(event) => setLogOpen(event.currentTarget.open)}>
-        <summary>
-          Every step <span className="sim-muted">({run.steps.length})</span>
-        </summary>
-        {logOpen && (
-          <StepLog steps={run.steps} current={current} showTime={model.clock !== undefined} onSelect={selectStep} />
-        )}
-      </details>
+      {!isCompact && (
+        <details className="sim-log" onToggle={(event) => setLogOpen(event.currentTarget.open)}>
+          <summary>
+            Every step <span className="sim-muted">({run.steps.length})</span>
+          </summary>
+          {logOpen && (
+            <StepLog steps={run.steps} current={current} showTime={model.clock !== undefined} onSelect={selectStep} />
+          )}
+        </details>
+      )}
 
       <p className="sr-only" aria-live="polite">
         {said}
@@ -573,14 +600,13 @@ const StepLog = memo(function StepLog({ steps, current, showTime, onSelect }: St
   );
 });
 
-function Legend({ world }: { world: { g: Record<string, { status: string }> } }) {
-  const states = new Set(Object.values(world.g).map((view) => view.status));
+function Legend({ hasIdle }: { hasIdle: boolean }) {
   const items: [string, string][] = [
     ["is-run", "running"],
     ["is-wait", "blocked"],
     ["is-done", "returned"],
   ];
-  if (states.has("idle")) items.push(["is-idle", "not started"]);
+  if (hasIdle) items.push(["is-idle", "not started"]);
   items.push(["is-bad", "stuck forever or crashed"]);
   return (
     <ul className="sim-legend" aria-label="Legend">

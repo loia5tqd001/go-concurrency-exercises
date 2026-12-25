@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { loadHome, site } from "../data.ts";
+import { getCachedHome, loadHome, prefetchExercise, site } from "../data.ts";
 import { stripHomePreamble } from "../markdown.ts";
 import { nextRecommended, recommendedExercises } from "../recommended.ts";
 import { onLinkClick } from "../router.ts";
 import type { Status } from "../storage.ts";
+import { prefetchViz } from "../viz/useVizSpec.ts";
 import { ExerciseExplorer } from "./ExerciseExplorer.tsx";
 import { HeroDemo } from "./HeroDemo.tsx";
 import { PlayIcon } from "./icons.tsx";
@@ -23,9 +24,10 @@ function tailAfterOverview(md: string): string {
 }
 
 export function Home({ statuses }: Props) {
-  const [readme, setReadme] = useState<string | null>(null);
+  const [readme, setReadme] = useState<string | null>(() => getCachedHome()?.readme ?? null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
+    if (getCachedHome() !== null) return;
     loadHome().then(
       (h) => setReadme(h.readme),
       (err) => setError(String(err)),
@@ -54,11 +56,35 @@ export function Home({ statuses }: Props) {
             </div>
             <div className="hero-actions">
               {rec.passedCount > 0 && rec.next ? (
-                <a className="btn primary large" href={`/${rec.next.id}`} onClick={onLinkClick}>
+                <a
+                  className="btn primary large"
+                  href={`/${rec.next.id}`}
+                  onClick={onLinkClick}
+                  onPointerEnter={() => {
+                    prefetchExercise(rec.next!);
+                    prefetchViz(rec.next!.id);
+                  }}
+                  onFocus={() => {
+                    prefetchExercise(rec.next!);
+                    prefetchViz(rec.next!.id);
+                  }}
+                >
                   <PlayIcon /> Continue: {rec.next.number}. {shortName(rec.next.title)}
                 </a>
               ) : (
-                <a className="btn primary large" href={`/${first.id}`} onClick={onLinkClick}>
+                <a
+                  className="btn primary large"
+                  href={`/${first.id}`}
+                  onClick={onLinkClick}
+                  onPointerEnter={() => {
+                    prefetchExercise(first);
+                    prefetchViz(first.id);
+                  }}
+                  onFocus={() => {
+                    prefetchExercise(first);
+                    prefetchViz(first.id);
+                  }}
+                >
                   <PlayIcon /> Start with {shortName(first.title)}
                 </a>
               )}

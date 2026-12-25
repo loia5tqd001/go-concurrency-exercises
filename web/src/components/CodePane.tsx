@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ConsoleModel, type ConsoleAction } from "../console.ts";
 import { modKey, packageDir, site, type Exercise, type ExerciseSummary } from "../data.ts";
 import { leadingHeader } from "../goFolding.ts";
@@ -12,7 +12,6 @@ import { clearCode, hash, loadCode, saveCode, type Status } from "../storage.ts"
 import { navigate, routePath } from "../router.ts";
 import { openDoor, specTestNames, todaySceneId } from "../viz/doorIntent.ts";
 import type { VizSpec } from "../viz/engine/model.ts";
-import { hasViz } from "../viz/registry.ts";
 import { CheckIcon, CrossIcon, FormatIcon, InfoIcon, LockIcon, PlayIcon, ResetIcon, ShareIcon, StopIcon, TerminalIcon, TraceIcon } from "./icons.tsx";
 import { LocalBanner } from "./LocalBanner.tsx";
 import { paneFraction, Splitter } from "./Splitter.tsx";
@@ -439,7 +438,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
   actions.current = { runTests, runMain, format, stop };
 
   // ---- editor lifecycle ----
-  useEffect(() => {
+  useLayoutEffect(() => {
     const saved = loadCode(id);
     for (const f of files) {
       const content = f.name === "main.go" && saved ? saved.code : f.content;
@@ -568,11 +567,10 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
     consoleModel.clear();
   }, []);
 
-  // The greeting waits for the lazy spec: 04's note only earns its "Watch it
-  // instead ▸" link once the spec proves it has a Today scene. Writing only
+  // ExerciseWorkspace mounts only after both exercise JSON and its lazy viz
+  // spec settle, so the greeting can check vizLink right away. Writing only
   // into an empty console makes the effect safe to re-run.
   useEffect(() => {
-    if (hasViz(id) && spec === null) return;
     if (!consoleModel.empty) return;
     if (summary.unsupported) {
       const action = vizLink === null ? undefined : { label: "Watch the animation", run: openToday };
@@ -585,7 +583,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
 
   const loadingLabel =
     toolchain.phase === "loading"
-      ? `Loading Go… ${toolchain.total ? Math.floor((toolchain.loaded / toolchain.total) * 100) : 0}%`
+      ? `Loading ${toolchain.total ? Math.floor((toolchain.loaded / toolchain.total) * 100) : 0}%`
       : toolchain.phase === "error"
         ? "Go failed to load"
         : null;
@@ -632,7 +630,7 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         </div>
         <div className="toolbar-actions">
           <button
-            className="btn ghost"
+            className="btn ghost share-btn"
             onClick={shareCode}
             aria-label="Share link to main.go"
             title="Copy a link with your code compressed in the URL"
@@ -692,12 +690,12 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
         <div className="console">
           <div className="console-toolbar">
             {busy && busy !== "build" && toolchain.phase === "ready" ? (
-              <button className="btn danger" onClick={stop}>
+              <button className="btn danger run-primary" onClick={stop}>
                 <StopIcon /> Stop
               </button>
             ) : (
               <button
-                className="btn primary"
+                className="btn primary run-primary"
                 onClick={() => runTests()}
                 disabled={!!busy || toolchain.phase === "error"}
                 aria-label={summary.unsupported ? "Build only, tests require local Go" : undefined}
@@ -764,7 +762,9 @@ export function CodePane({ summary, exercise, scope, onScopeChange, status, spec
                   disabled={!!busy || toolchain.phase === "error"}
                   title={`Run only ${t}`}
                 >
-                  {tests[t] === "pass" ? <CheckIcon width={12} height={12} /> : tests[t] === "fail" ? <CrossIcon width={12} height={12} /> : <span className="chip-dot" />}
+                  <span className="chip-icon" aria-hidden="true">
+                    {tests[t] === "pass" ? <CheckIcon width={12} height={12} /> : tests[t] === "fail" ? <CrossIcon width={12} height={12} /> : <span className="chip-dot" />}
+                  </span>
                   {t.replace(/^Test/, "")}
                 </button>
               ))}

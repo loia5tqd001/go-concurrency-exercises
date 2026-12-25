@@ -1,7 +1,9 @@
 // Concise decision matrix contrasting related Go concurrency patterns.
 
 import { useState } from "react";
+import { exerciseById, prefetchExercise } from "../data.ts";
 import { onLinkClick } from "../router.ts";
+import { prefetchViz } from "../viz/useVizSpec.ts";
 
 type Category = "All" | "Limit Load" | "Timeouts" | "Shared State" | "Streams" | "Resilience";
 
@@ -115,7 +117,24 @@ export function PatternMatrix() {
             <ul className="matrix-choices">
               {row.choices.map((c) => (
                 <li key={c.id}>
-                  <a href={`/${c.id}`} onClick={onLinkClick}>
+                  <a
+                    href={`/${c.id}`}
+                    onClick={onLinkClick}
+                    onPointerEnter={() => {
+                      const s = exerciseById.get(c.id);
+                      if (s) {
+                        prefetchExercise(s);
+                        prefetchViz(s.id);
+                      }
+                    }}
+                    onFocus={() => {
+                      const s = exerciseById.get(c.id);
+                      if (s) {
+                        prefetchExercise(s);
+                        prefetchViz(s.id);
+                      }
+                    }}
+                  >
                     {c.label}
                   </a>
                   <span className="muted small">{c.when}</span>

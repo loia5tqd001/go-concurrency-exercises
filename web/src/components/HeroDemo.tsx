@@ -3,8 +3,9 @@
 // within seconds of landing on the page.
 
 import { useMemo, useState } from "react";
+import { exerciseById, prefetchExercise } from "../data.ts";
 import { onLinkClick } from "../router.ts";
-import { useVizSpec } from "../viz/useVizSpec.ts";
+import { prefetchViz, useVizSpec } from "../viz/useVizSpec.ts";
 import { Player } from "../viz/view/Player.tsx";
 
 const DEMOS = [
@@ -71,13 +72,33 @@ export function HeroDemo() {
         {loading || !spec || scenes.length === 0 ? (
           <div className="hero-demo-loading muted small">Loading simulator…</div>
         ) : (
-          <Player key={`${demoId}:${tier}`} spec={spec} scenes={scenes} hideChips autoplay />
+          <Player key={`${demoId}:${tier}`} spec={spec} scenes={scenes} hideChips compact autoplay />
         )}
       </div>
 
       <div className="hero-demo-foot">
-        <span className="muted small">{demo.caption}</span>
-        <a href={`/${demoId}`} onClick={onLinkClick} className="small">
+        <span className="muted small hero-demo-caption" title={demo.caption}>
+          {demo.caption}
+        </span>
+        <a
+          href={`/${demoId}`}
+          onClick={onLinkClick}
+          onPointerEnter={() => {
+            const s = exerciseById.get(demoId);
+            if (s) {
+              prefetchExercise(s);
+              prefetchViz(s.id);
+            }
+          }}
+          onFocus={() => {
+            const s = exerciseById.get(demoId);
+            if (s) {
+              prefetchExercise(s);
+              prefetchViz(s.id);
+            }
+          }}
+          className="small"
+        >
           Solve it in browser →
         </a>
       </div>

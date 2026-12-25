@@ -474,6 +474,29 @@ function TimerShape({ node, world, t, focused, onFocus }: NodeProps) {
   } else if (view?.state === "fired") word = "fired";
   else if (view?.state === "stopped") word = "stopped";
   const x0 = node.x - node.w / 2;
+  const stacked = node.def.label.length * 12.5 * 0.62 + 42 > node.w;
+  if (stacked) {
+    const labelSize = Math.min(11.5, Math.max(8, (node.w - 12) / (node.def.label.length * 0.63)));
+    const barX = x0 + 12;
+    const barW = Math.max(20, node.w - 24);
+    const wordSize = Math.min(9.5, Math.max(7.5, (node.w - 12) / (Math.max(1, word.length) * 0.63)));
+    return (
+      <g
+        className={`sim-node sim-pill is-timer is-${view?.state ?? "idle"}${focused ? " is-focus" : ""}`}
+        {...focusable(node.id, onFocus, `timer ${node.def.label}: ${word}`)}
+      >
+        <rect className="sim-shape" x={x0} y={node.y - node.h / 2} width={node.w} height={node.h} rx={8} />
+        <text className="sim-name" x={node.x} y={node.y - 5} textAnchor="middle" style={{ fontSize: labelSize }}>
+          {node.def.label}
+        </text>
+        <rect className="sim-bar-track" x={barX} y={node.y + 0.5} width={barW} height={3.5} rx={1.75} />
+        <rect className="sim-bar" x={barX} y={node.y + 0.5} width={barW * (after > 0 ? left / after : 0)} height={3.5} rx={1.75} />
+        <text className="sim-why" x={node.x} y={node.y + 13} textAnchor="middle" style={{ fontSize: wordSize }}>
+          {word}
+        </text>
+      </g>
+    );
+  }
   const barX = x0 + 10 + node.def.label.length * 7.3 + 6;
   const barW = Math.max(20, node.x + node.w / 2 - 10 - barX);
   return (
@@ -556,15 +579,27 @@ function FactShape({ node, world, focused, onFocus }: NodeProps) {
     );
   }
   const head = def.states !== undefined ? def.label : `${def.label} ${valueText(value)}${def.unit !== undefined ? ` ${def.unit}` : ""}`;
+  const fullHead = def.limit !== undefined ? `${head}  ${over ? ">" : "≤"} ${def.limit}` : head;
+  const headRoom = def.states !== undefined || def.limit !== undefined ? node.w - 16 : node.w - 12;
+  const headSize = Math.min(12.5, Math.max(7.5, headRoom / (Math.max(1, fullHead.length) * 0.63)));
+  const capSize = Math.min(11, headSize * (11 / 12.5));
   return (
     <g
       className={`sim-node sim-fact${over ? " is-over" : ""}${focused ? " is-focus" : ""}`}
       {...focusable(node.id, onFocus, `${def.label}: ${valueText(value)}${def.limit !== undefined ? `, limit ${def.limit}` : ""}`)}
     >
       <rect className="sim-shape" x={x0} y={y0} width={node.w} height={node.h} rx={8} />
-      <text className="sim-name" x={def.states !== undefined || def.limit !== undefined ? x0 + 10 : node.x} y={def.states !== undefined ? node.y - 6 : def.limit !== undefined ? node.y - 2 : node.y + 4} textAnchor={def.states !== undefined || def.limit !== undefined ? "start" : "middle"}>
+      <text
+        className="sim-name"
+        x={def.states !== undefined || def.limit !== undefined ? x0 + 8 : node.x}
+        y={def.states !== undefined ? node.y - 6 : def.limit !== undefined ? node.y - 2 : node.y + 4}
+        textAnchor={def.states !== undefined || def.limit !== undefined ? "start" : "middle"}
+        style={{ fontSize: headSize }}
+      >
         {head}
-        {def.limit !== undefined && <tspan className="sim-cap">{`  ${over ? ">" : "≤"} ${def.limit}`}</tspan>}
+        {def.limit !== undefined && (
+          <tspan className="sim-cap" style={{ fontSize: capSize }}>{`  ${over ? ">" : "≤"} ${def.limit}`}</tspan>
+        )}
       </text>
       {body}
     </g>

@@ -56,7 +56,7 @@ export function App() {
 
   useEffect(() => {
     scrollTo(0, 0);
-  }, [route.id, route.tab]);
+  }, [route.page]);
 
   useEffect(() => {
     document.title = summary
@@ -123,8 +123,8 @@ export function App() {
           <Logo /> <span>Concurrency Exercises</span>
         </a>
         <span className="spacer" />
+        <ToolchainStatus state={toolchain} />
         <div className="topbar-actions" inert={drawerOpen || undefined}>
-          <ToolchainStatus state={toolchain} />
           <a
             className="btn ghost small topbar-link"
             href="/about"
@@ -145,7 +145,7 @@ export function App() {
             title={stars === null ? "Star this project on GitHub" : `Star this project on GitHub — ${stars} so far`}
           >
             <GitHubIcon />
-            {stars !== null && <span className="count">{compact(stars)}</span>}
+            <span className="count">{stars !== null ? compact(stars) : "Star"}</span>
           </a>
         </div>
       </header>
@@ -164,13 +164,12 @@ export function App() {
         <main className="main" inert={drawerOpen || undefined}>
           {summary ? (
             <ExerciseView
-              key={summary.id}
               summary={summary}
               tab={route.tab}
               scope={scope}
               onScopeChange={setScope}
-              status={statuses[summary.id]}
-              onStatus={(s) => setStatus(summary.id, s)}
+              statuses={statuses}
+              onStatus={setStatus}
             />
           ) : route.page === "about" ? (
             <AboutView />

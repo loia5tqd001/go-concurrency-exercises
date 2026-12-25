@@ -150,7 +150,10 @@ export function TracePanel({ trace, files, onOpenLocation }: Props) {
           <span><i className="sw is-stuck" /> blocked at end</span>
         </div>
         {selected ? (
-          <div className="trace-detail">
+          <div
+            className="trace-detail"
+            title={`G${selected.g.id} ${selected.g.name} · ${selected.span.state}${selected.span.reason ? ` (${selected.span.reason})` : ""} · ${fmtMs(selected.span.endMs - selected.span.startMs)}`}
+          >
             <strong>G{selected.g.id}</strong> <code>{selected.g.name}</code> ·{" "}
             <span>{selected.span.state}</span>
             {selected.span.reason ? (
@@ -175,7 +178,7 @@ export function TracePanel({ trace, files, onOpenLocation }: Props) {
             )}
           </div>
         ) : (
-          <div className="muted small">Hover or click a bar to inspect state, wait reason, and source line.</div>
+          <div className="trace-detail muted">Hover or click a bar to inspect state, wait reason, and source line.</div>
         )}
       </div>
     </div>

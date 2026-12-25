@@ -17,11 +17,18 @@ function savedPref(): ThemePref {
   return saved === "light" || saved === "dark" ? saved : "system";
 }
 
+let currentEffective: "light" | "dark" = effective(savedPref());
+
 function apply(pref: ThemePref): void {
+  currentEffective = effective(pref);
   if (pref === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = pref;
-  monaco.editor.setTheme(effective(pref) === "dark" ? "vs-dark" : "vs");
+  monaco.editor.setTheme(currentEffective === "dark" ? "vs-dark" : "vs");
   for (const fn of listeners) fn();
+}
+
+export function getEffectiveTheme(): "light" | "dark" {
+  return currentEffective;
 }
 
 // onThemeChange notifies code that bakes theme colors into HTML, such as

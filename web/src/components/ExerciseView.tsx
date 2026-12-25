@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { loadExercise, type Exercise, type ExerciseSummary } from "../data.ts";
+import { getCachedExercise, loadExercise, type Exercise, type ExerciseSummary } from "../data.ts";
 import type { ExerciseScope } from "../recommended.ts";
 import type { Status } from "../storage.ts";
-import { useVizSpec } from "../viz/useVizSpec.ts";
+import type { VizSpec } from "../viz/engine/model.ts";
+import { ensureViz, getCachedViz, isVizSettled } from "../viz/useVizSpec.ts";
 import { CodePane, type OpenFile } from "./CodePane.tsx";
 import { DocPane } from "./DocPane.tsx";
 import { DocTabs } from "./DocTabs.tsx";
@@ -14,33 +15,114 @@ interface Props {
   tab: "problem" | "solution";
   scope: ExerciseScope;
   onScopeChange: (scope: ExerciseScope) => void;
-  status: Status | null;
-  onStatus: (status: Status | null) => void;
+  statuses: Record<string, Status | null>;
+  onStatus: (id: string, status: Status | null) => void;
 }
 
-export function ExerciseView({ summary, tab, scope, onScopeChange, status, onStatus }: Props) {
-  const [exercise, setExercise] = useState<Exercise | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const viz = useVizSpec(summary.id);
-  const workspaceRef = useRef<HTMLDivElement>(null);
-  const openFile = useRef<OpenFile>(() => {});
+interface ShownEntry {
+  summary: ExerciseSummary;
+  exercise: Exercise;
+  spec: VizSpec | null;
+  tab: "problem" | "solution";
+}
+
+// Keep the outer loader unkeyed so client-side switches stay on the current
+// exercise until both the next JSON and its viz spec settle. Cold direct loads
+// still show LoadingWorkspace, and the inner ExerciseWorkspace stays keyed by
+// exercise ID so Monaco, ConsoleModel, and DocPane reset cleanly.
+export function ExerciseView({ summary, tab, scope, onScopeChange, statuses, onStatus }: Props) {
+  const syncExercise = getCachedExercise(summary);
+  const syncReady = syncExercise !== null && isVizSettled(summary.id);
+  const syncEntry: ShownEntry | null = syncReady
+    ? { summary, exercise: syncExercise, spec: getCachedViz(summary.id), tab }
+    : null;
+
+  const [shown, setShown] = useState<ShownEntry | null>(syncEntry);
+  const [error, setError] = useState<{ id: string; message: string } | null>(null);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
   useEffect(() => {
+    setError((prev) => (prev && prev.id !== summary.id ? null : prev));
+    const cachedEx = getCachedExercise(summary);
+    if (cachedEx !== null && isVizSettled(summary.id)) {
+      const nextSpec = getCachedViz(summary.id);
+      setShown((prev) =>
+        prev &&
+        prev.summary.id === summary.id &&
+        prev.exercise === cachedEx &&
+        prev.spec === nextSpec &&
+        prev.tab === tabRef.current
+          ? prev
+          : { summary, exercise: cachedEx, spec: nextSpec, tab: tabRef.current },
+      );
+      setError(null);
+      return undefined;
+    }
+
     let live = true;
-    loadExercise(summary).then(
-      (e) => live && setExercise(e),
-      (err) => live && setError(String(err)),
+    Promise.all([loadExercise(summary), ensureViz(summary.id)]).then(
+      ([exercise, spec]) => {
+        if (!live) return;
+        setError(null);
+        setShown({ summary, exercise, spec, tab: tabRef.current });
+      },
+      (err) => {
+        if (!live) return;
+        setError({ id: summary.id, message: String(err) });
+      },
     );
     return () => {
       live = false;
     };
   }, [summary]);
 
-  if (error) return <div className="placeholder">This exercise did not load: {error}</div>;
-  // The README's visualisation chips are inserted by a layout effect. Keep
-  // the whole workspace off screen until both requests settle, so a late
-  // spec cannot open a second layout pass under visible text.
-  if (!exercise || viz.loading) return <LoadingWorkspace summary={summary} tab={tab} status={status} />;
+  useEffect(() => {
+    setShown((prev) => (prev && prev.summary.id === summary.id && prev.tab !== tab ? { ...prev, tab } : prev));
+  }, [summary.id, tab]);
+
+  if (error?.id === summary.id) {
+    return <div className="placeholder">This exercise did not load: {error.message}</div>;
+  }
+
+  const active = syncEntry ?? shown;
+  if (!active) return <LoadingWorkspace summary={summary} tab={tab} status={statuses[summary.id]} />;
+
+  const activeId = active.summary.id;
+  const activeTab = activeId === summary.id ? tab : active.tab;
+  return (
+    <ExerciseWorkspace
+      key={activeId}
+      summary={active.summary}
+      exercise={active.exercise}
+      spec={active.spec}
+      tab={activeTab}
+      scope={scope}
+      onScopeChange={onScopeChange}
+      status={statuses[activeId]}
+      onStatus={(s) => onStatus(activeId, s)}
+    />
+  );
+}
+
+interface WorkspaceProps {
+  summary: ExerciseSummary;
+  exercise: Exercise;
+  spec: VizSpec | null;
+  tab: "problem" | "solution";
+  scope: ExerciseScope;
+  onScopeChange: (scope: ExerciseScope) => void;
+  status: Status | null;
+  onStatus: (status: Status | null) => void;
+}
+
+function ExerciseWorkspace({ summary, exercise, spec, tab, scope, onScopeChange, status, onStatus }: WorkspaceProps) {
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const openFile = useRef<OpenFile>(() => {});
+
+  useEffect(() => {
+    scrollTo(0, 0);
+  }, [summary.id, tab]);
 
   return (
     <div
@@ -55,7 +137,7 @@ export function ExerciseView({ summary, tab, scope, onScopeChange, status, onSta
         scope={scope}
         onScopeChange={onScopeChange}
         status={status}
-        spec={viz.spec}
+        spec={spec}
         onOpenFile={(name) => openFile.current(name)}
       />
       <Splitter axis="x" target={workspaceRef} cssVar="--doc-frac" prefKey="doc-frac" />
@@ -65,7 +147,7 @@ export function ExerciseView({ summary, tab, scope, onScopeChange, status, onSta
         scope={scope}
         onScopeChange={onScopeChange}
         status={status}
-        spec={viz.spec}
+        spec={spec}
         onStatus={onStatus}
         openFile={openFile}
       />
@@ -73,7 +155,7 @@ export function ExerciseView({ summary, tab, scope, onScopeChange, status, onSta
   );
 }
 
-function LoadingWorkspace({ summary, tab, status }: Pick<Props, "summary" | "tab" | "status">) {
+function LoadingWorkspace({ summary, tab, status }: { summary: ExerciseSummary; tab: "problem" | "solution"; status: Status | null }) {
   return (
     <div
       className="workspace workspace-loading"

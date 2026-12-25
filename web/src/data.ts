@@ -43,14 +43,20 @@ export const site = index as Site;
 export const exerciseById = new Map(site.exercises.map((e) => [e.id, e]));
 
 const fetched = new Map<string, Promise<unknown>>();
+const resolved = new Map<string, unknown>();
 
 function fetchJSON<T>(url: string): Promise<T> {
   let p = fetched.get(url);
   if (!p) {
-    p = fetch(url).then((r) => {
-      if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-      return r.json();
-    });
+    p = fetch(url)
+      .then((r) => {
+        if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((data) => {
+        resolved.set(url, data);
+        return data;
+      });
     // Let a failed fetch be retried on the next visit.
     p.catch(() => fetched.delete(url));
     fetched.set(url, p);
@@ -60,6 +66,11 @@ function fetchJSON<T>(url: string): Promise<T> {
 
 export const loadExercise = (s: ExerciseSummary) => fetchJSON<Exercise>(s.data);
 export const loadHome = () => fetchJSON<{ readme: string }>(site.home);
+export const getCachedExercise = (s: ExerciseSummary): Exercise | null => (resolved.get(s.data) as Exercise | undefined) ?? null;
+export const getCachedHome = (): { readme: string } | null => (resolved.get(site.home) as { readme: string } | undefined) ?? null;
+export const prefetchExercise = (s: ExerciseSummary): void => {
+  void loadExercise(s).catch(() => {});
+};
 
 // packageDir is where an exercise's files live inside the in-browser
 // filesystem; panics and test output show paths under it.

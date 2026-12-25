@@ -2,10 +2,11 @@
 // web Home page.
 
 import { useMemo, useState } from "react";
-import { site } from "../data.ts";
+import { prefetchExercise, site } from "../data.ts";
 import { onLinkClick } from "../router.ts";
 import type { Status } from "../storage.ts";
 import { hasViz } from "../viz/registry.ts";
+import { prefetchViz } from "../viz/useVizSpec.ts";
 import { CheckIcon, VisualisationIcon } from "./icons.tsx";
 
 interface Props {
@@ -110,11 +111,16 @@ export function ExerciseExplorer({ statuses }: Props) {
             <option value="todo">Todo</option>
             <option value="passed">Passed</option>
           </select>
-          {hasFilters && (
-            <button type="button" className="btn ghost small" onClick={reset}>
-              Reset
-            </button>
-          )}
+          <button
+            type="button"
+            className={`btn ghost small${hasFilters ? "" : " is-hidden"}`}
+            disabled={!hasFilters}
+            tabIndex={hasFilters ? 0 : -1}
+            aria-hidden={!hasFilters || undefined}
+            onClick={reset}
+          >
+            Reset
+          </button>
         </div>
       </div>
 
@@ -131,7 +137,19 @@ export function ExerciseExplorer({ statuses }: Props) {
                   {ex.number}
                 </span>
                 <div className="explorer-main">
-                  <a href={`/${ex.id}`} onClick={onLinkClick} className="explorer-title">
+                  <a
+                    href={`/${ex.id}`}
+                    onClick={onLinkClick}
+                    onPointerEnter={() => {
+                      prefetchExercise(ex);
+                      prefetchViz(ex.id);
+                    }}
+                    onFocus={() => {
+                      prefetchExercise(ex);
+                      prefetchViz(ex.id);
+                    }}
+                    className="explorer-title"
+                  >
                     {ex.title}
                   </a>
                   <div className="explorer-topics">
